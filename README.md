@@ -84,6 +84,23 @@ git clone https://github.com/shreyasajj/flow-calendar-app.git flow_calendar_app
 
 If it's somewhere else, set `FLOW_SERVER_DIR=/path/to/flow_calendar_server`.
 
+## Authelia / OIDC login
+
+Flow servers can enable Authelia using `OIDC_ISSUER`, `OIDC_CLIENT_ID`,
+`OIDC_CLIENT_SECRET` and `OIDC_REDIRECT_URI`. See the
+[server's Authelia setup](https://github.com/shreyasajj/flow-calander#authelia--openid-connect-login)
+for the matching client configuration.
+
+The server's built-in web app/PWA supports OIDC browser sessions. When you connect
+this separate app to an OIDC-only server, it offers **Open Flow with Authelia** so
+you can use the server web app in your browser. It keeps your existing server and
+sign-in until you connect to a server supported by this client.
+
+To use this app's Android features or a separately hosted PWA, also configure
+`APP_PASSWORD` on the server. You can then connect and use password login as before;
+Authelia remains available on the server web app. Browser SSO cookies do not transfer
+to the Android WebView or a different PWA origin.
+
 ## Server setup
 
 The server always accepts requests from the Android app's origins (`https://localhost`,

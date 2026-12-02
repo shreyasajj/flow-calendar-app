@@ -15,12 +15,18 @@ async function probe(url) {
     const res = await fetch(`${url}/api/health`, { signal: ctrl.signal });
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
-      if (data.app === 'flow-calendar') return;
+      if (data.app === 'flow-calendar') {
+        if (!data.authRequired) return {};
+        const auth = await fetch(`${url}/api/auth`, { signal: ctrl.signal });
+        if (!auth.ok) throw new Error(`Sign-in check responded with ${auth.status}.`);
+        return auth.json();
+      }
       throw new Error('That address answered, but it is not a Flow Calendar server.');
     }
     // Older servers have no /api/health — fall back to the auth probe.
     const auth = await fetch(`${url}/api/auth`, { signal: ctrl.signal });
-    if (auth.ok && 'required' in (await auth.json().catch(() => ({})))) return;
+    const info = auth.ok ? await auth.json().catch(() => ({})) : {};
+    if ('required' in info) return info;
     throw new Error(`Server responded with ${res.status}.`);
   } catch (e) {
     if (e.name === 'AbortError') throw new Error('Timed out — is the server running and reachable from this device?', { cause: e });
@@ -40,6 +46,7 @@ export default function ConnectScreen() {
   const [url, setUrl] = useState(getServerUrl() || (import.meta.env.DEV ? window.location.origin : ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [oidcUrl, setOidcUrl] = useState('');
 
   const connect = async (e) => {
     e.preventDefault();
@@ -47,8 +54,14 @@ export default function ConnectScreen() {
     if (!target) return;
     setBusy(true);
     setError('');
+    setOidcUrl('');
     try {
-      await probe(target);
+      const auth = await probe(target);
+      if (auth.oidc && !auth.password) {
+        setOidcUrl(target);
+        setBusy(false);
+        return;
+      }
       if (target !== getServerUrl()) {
         localStorage.removeItem('flow_token');
         localStorage.removeItem('flow_snapshot');
@@ -79,6 +92,11 @@ export default function ConnectScreen() {
           onChange={(e) => setUrl(e.target.value)}
           autoFocus
         />
+        {oidcUrl && <div role="status">
+          <p>This server uses Authelia. Open its web app to sign in with your browser.</p>
+          <a className="btn primary" href={oidcUrl} target="_blank" rel="noopener noreferrer">Open Flow with Authelia</a>
+          <p className="hint">To use this app's native features, ask your server administrator to also enable APP_PASSWORD.</p>
+        </div>}
         {error && <div className="error">{error}</div>}
         <button type="submit" className="btn primary" disabled={busy || !url.trim()}>
           {busy ? 'Connecting…' : 'Connect'}
