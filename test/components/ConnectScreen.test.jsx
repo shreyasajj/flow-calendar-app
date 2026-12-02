@@ -59,4 +59,70 @@ describe('<ConnectScreen>', () => {
     await connectTo('unreachable.example');
     expect(await screen.findByText(/Could not connect.*CORS_ORIGINS/)).toBeInTheDocument();
   });
+
+  it('reconnecting to the same server keeps the sign-in and offline snapshot', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ app: 'flow-calendar', ok: true })));
+    localStorage.setItem('flow_server_url', 'https://flow.example.com');
+    localStorage.setItem('flow_token', 'tok');
+    localStorage.setItem('flow_snapshot', '{}');
+    render(<ConnectScreen />);
+    expect(screen.getByPlaceholderText('https://flow.example.com')).toHaveValue('https://flow.example.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(localStorage.getItem('flow_token')).toBe('tok');
+    expect(localStorage.getItem('flow_snapshot')).toBe('{}');
+    expect(reload).toHaveBeenCalled();
+  });
+});
+
+describe('<ConnectScreen> unhappy paths', () => {
+  let reload;
+  beforeEach(() => {
+    reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload, origin: 'http://localhost' });
+  });
+
+  it('cannot connect to a blank address', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ConnectScreen />);
+    const input = screen.getByPlaceholderText('https://flow.example.com');
+    await userEvent.clear(input);
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+    await userEvent.type(input, '   ');
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('a server that does not answer in time is reported as a timeout', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new DOMException('The operation was aborted.', 'AbortError'); }));
+    render(<ConnectScreen />);
+    await userEvent.type(screen.getByPlaceholderText('https://flow.example.com'), 'slow.example');
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(await screen.findByText(/Timed out — is the server running/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
+  });
+
+  it('a server error is reported with its status, and nothing is saved', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: 'boom' }, 500)));
+    render(<ConnectScreen />);
+    await userEvent.type(screen.getByPlaceholderText('https://flow.example.com'), 'broken.example');
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(await screen.findByText('Server responded with 500.')).toBeInTheDocument();
+    expect(localStorage.getItem('flow_server_url')).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('a failed attempt keeps the current server and sign-in', async () => {
+    localStorage.setItem('flow_server_url', 'https://flow.example.com');
+    localStorage.setItem('flow_token', 'tok');
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    render(<ConnectScreen />);
+    const input = screen.getByPlaceholderText('https://flow.example.com');
+    await userEvent.clear(input);
+    await userEvent.type(input, 'other.example');
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await screen.findByText(/Could not connect/);
+    expect(localStorage.getItem('flow_server_url')).toBe('https://flow.example.com');
+    expect(localStorage.getItem('flow_token')).toBe('tok');
+  });
 });

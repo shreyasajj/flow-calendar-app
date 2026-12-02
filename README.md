@@ -113,12 +113,14 @@ from the internet, use HTTPS.
 
 ## Tests
 
-| Command | What it runs |
-|---|---|
-| `npm test` | Vitest unit tests (reminders, widget data, URL handling) and component tests (connect screen, settings) |
-| `npx playwright test` | **End-to-end against real services.** Starts a real `flow_calendar_server` with a fresh database, serves the built PWA on another origin (so CORS is real), and drives Chromium in desktop and Pixel-7 layouts: connect, sign in, create and complete tasks, share target, offline mode, switching servers |
-| `cd android && ./gradlew testDebugUnitTest lintDebug` | JVM unit tests for the widget, plus Android lint |
-| `cd android && ./gradlew connectedDebugAndroidTest` | Instrumented tests on a connected phone or emulator (real Intents and URIs) |
+| Command | Kind | What it runs |
+|---|---|---|
+| `npm test` | Unit + component: **happy and unhappy paths** | Reminder scheduling and its Android plugin calls (permission denied, plugin errors, "Mark done" while offline), widget data, URL handling, the connect screen (timeouts, server errors, not-a-Flow-server), and the settings screen in the browser and on Android |
+| `npx playwright test` | End-to-end integration: **happy paths only** | A real `flow_calendar_server` with a fresh database, the built PWA served from another origin (so CORS is real), and Chromium in desktop and Pixel 7 layouts: connect, sign in, create and complete tasks, share target, switch servers |
+| `cd android && ./gradlew testDebugUnitTest lintDebug` | Unit | JVM tests for the widget, plus Android lint |
+| `cd android && ./gradlew connectedDebugAndroidTest` | Instrumented | Tests on a connected phone or emulator (real Intents and URIs) |
+
+Failure handling (wrong password, offline, unreachable or wrong servers) is tested at the component level, where each failure can be forced on demand. End-to-end tests cover the flows users take when everything is working. The shared UI's own component tests live in `flow_calendar_server/web/test`.
 
 ## CI/CD
 

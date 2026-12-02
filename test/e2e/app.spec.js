@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { api, connectAndSignIn, E2E } from './helpers.js';
 
+// Happy paths only: real server, real browser, real HTTP/CORS. Failure handling
+// (wrong password, not a Flow server, offline) is covered by component tests.
 test.describe('Flow app against a real server', () => {
   test('first launch: connect to the server, sign in, see the plan', async ({ page }) => {
     await connectAndSignIn(page);
@@ -10,22 +12,6 @@ test.describe('Flow app against a real server', () => {
     const isPhone = (page.viewportSize()?.width ?? 1000) < 700;
     await (isPhone ? page.locator('.bottom-nav').getByText('Tasks') : page.locator('.sidebar').getByText('Tasks')).click();
     await expect(page.getByText('Explore Flow Calendar')).toBeVisible();
-  });
-
-  test('a wrong password is rejected', async ({ page }) => {
-    await page.goto('/');
-    await page.getByLabel('Server address').fill(E2E.serverUrl);
-    await page.getByRole('button', { name: 'Connect' }).click();
-    await page.getByPlaceholder('Password').fill('not-it');
-    await page.getByRole('button', { name: 'Sign in' }).click();
-    await expect(page.getByText('Wrong password')).toBeVisible();
-  });
-
-  test('connecting to something that is not a Flow server fails clearly', async ({ page }) => {
-    await page.goto('/');
-    await page.getByLabel('Server address').fill('http://127.0.0.1:9');
-    await page.getByRole('button', { name: 'Connect' }).click();
-    await expect(page.getByText(/Could not connect/)).toBeVisible();
   });
 
   test('creating a task in the UI schedules it on the server', async ({ page, request }, testInfo) => {
@@ -67,16 +53,6 @@ test.describe('Flow app against a real server', () => {
     await page.goto('/?title=Dentist&text=book%20a%20cleaning%20next%20week');
     await expect(page.getByText('Add task by voice')).toBeVisible();
     await expect(page.getByPlaceholder(/type it here/)).toHaveValue('Dentist book a cleaning next week');
-  });
-
-  test('offline: the last synced plan is shown, then recovers', async ({ page }) => {
-    await connectAndSignIn(page);
-    await page.route(`${E2E.serverUrl}/**`, (route) => route.abort('internetdisconnected'));
-    await page.reload();
-    await expect(page.getByText(/Offline — showing your plan from/)).toBeVisible();
-    await page.unroute(`${E2E.serverUrl}/**`);
-    await page.getByRole('button', { name: 'Retry' }).click();
-    await expect(page.getByText(/Offline — showing your plan/)).toHaveCount(0);
   });
 
   test('settings show the connected server and can switch servers', async ({ page }) => {

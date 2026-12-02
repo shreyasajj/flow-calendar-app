@@ -1,0 +1,115 @@
+// The Reminders section, as rendered inside the Android app.
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+const LN = vi.hoisted(() => ({
+  checkPermissions: vi.fn(),
+  requestPermissions: vi.fn(),
+  getPending: vi.fn(),
+  cancel: vi.fn(),
+  schedule: vi.fn(),
+  createChannel: vi.fn(),
+  registerActionTypes: vi.fn(),
+  addListener: vi.fn(),
+}));
+vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: LN }));
+vi.mock('../../src/native.js', () => ({ isNative: true }));
+
+const { default: AppSettings } = await import('../../src/AppSettings.jsx');
+const { getReminderPrefs, setReminderPrefs } = await import('../../src/reminders.js');
+
+const snapshot = {
+  tasks: [{ id: 'a', title: 'Deep work', status: 'todo' }],
+  schedule: { blocks: [{ task_id: 'a', start_ts: Date.now() + 3600e3, end_ts: Date.now() + 7200e3 }] },
+  events: [],
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  LN.checkPermissions.mockResolvedValue({ display: 'granted' });
+  LN.requestPermissions.mockResolvedValue({ display: 'granted' });
+  LN.getPending.mockResolvedValue({ notifications: [] });
+  for (const fn of [LN.cancel, LN.schedule, LN.createChannel, LN.registerActionTypes]) fn.mockResolvedValue();
+  localStorage.setItem('flow_reminders_asked', '1');
+});
+
+const setup = () => {
+  const notify = vi.fn();
+  render(<AppSettings notify={notify} />);
+  return { notify };
+};
+
+describe('<AppSettings> reminders on Android — happy paths', () => {
+  it('shows the reminder settings with their defaults', () => {
+    setup();
+    expect(screen.getByRole('heading', { name: '🔔 Reminders' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Remind me before blocks')).toBeChecked();
+    expect(screen.getByLabelText('Also before calendar events')).toBeChecked();
+    expect(screen.getByLabelText('Minutes before')).toHaveValue('5');
+  });
+
+  it('changing the lead time saves it and re-plans reminders from the last data', async () => {
+    localStorage.setItem('flow_snapshot', JSON.stringify(snapshot));
+    const { notify } = setup();
+    await userEvent.selectOptions(screen.getByLabelText('Minutes before'), '15');
+    expect(getReminderPrefs().minutes).toBe(15);
+    expect(notify).toHaveBeenCalledWith('Reminders updated');
+    await waitFor(() => expect(LN.schedule).toHaveBeenCalled());
+    const [n] = LN.schedule.mock.calls[0][0].notifications;
+    expect(snapshot.schedule.blocks[0].start_ts - n.schedule.at.getTime()).toBe(15 * 60 * 1000);
+  });
+
+  it('turning reminders off disables the other options', async () => {
+    const { notify } = setup();
+    await userEvent.click(screen.getByLabelText('Remind me before blocks'));
+    expect(getReminderPrefs().enabled).toBe(false);
+    expect(notify).toHaveBeenCalledWith('Reminders off');
+    expect(screen.getByLabelText('Minutes before')).toBeDisabled();
+    expect(screen.getByLabelText('Also before calendar events')).toBeDisabled();
+  });
+
+  it('sends a test notification', async () => {
+    setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Send test notification' }));
+    await waitFor(() => expect(LN.schedule).toHaveBeenCalled());
+    expect(LN.schedule.mock.calls[0][0].notifications[0]).toMatchObject({ id: 1, title: 'Flow reminders are on' });
+  });
+});
+
+describe('<AppSettings> reminders on Android — unhappy paths', () => {
+  it('turning reminders on with notifications blocked explains and stays off', async () => {
+    setReminderPrefs({ enabled: false, minutes: 5, events: true });
+    LN.checkPermissions.mockResolvedValue({ display: 'denied' });
+    const { notify } = setup();
+    await userEvent.click(screen.getByLabelText('Remind me before blocks'));
+    expect(notify).toHaveBeenCalledWith('Notifications are blocked — allow them in Android settings');
+    expect(getReminderPrefs().enabled).toBe(false);
+    expect(screen.getByLabelText('Remind me before blocks')).not.toBeChecked();
+  });
+
+  it('the test notification is not sent when notifications are blocked', async () => {
+    LN.checkPermissions.mockResolvedValue({ display: 'denied' });
+    const { notify } = setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Send test notification' }));
+    expect(notify).toHaveBeenCalledWith('Notifications are blocked — allow them in Android settings');
+    expect(LN.schedule).not.toHaveBeenCalled();
+  });
+
+  it('a broken notification plugin is treated as blocked, not a crash', async () => {
+    setReminderPrefs({ enabled: false, minutes: 5, events: true });
+    LN.checkPermissions.mockRejectedValue(new Error('Not implemented on this device'));
+    const { notify } = setup();
+    await userEvent.click(screen.getByLabelText('Remind me before blocks'));
+    expect(notify).toHaveBeenCalledWith('Notifications are blocked — allow them in Android settings');
+    await userEvent.click(screen.getByRole('button', { name: 'Send test notification' }));
+    expect(notify).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed test notification says why', async () => {
+    LN.schedule.mockRejectedValue(new Error('Exact alarms are not allowed'));
+    const { notify } = setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Send test notification' }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith("Couldn't send a test notification: Exact alarms are not allowed"));
+  });
+});

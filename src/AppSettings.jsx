@@ -13,9 +13,12 @@ export function signOut() {
 function RemindersSection({ notify }) {
   const [prefs, setPrefs] = useState(getReminderPrefs);
 
+  // The plugin can throw (e.g. notifications unavailable); treat that as blocked.
+  const permitted = () => ensureReminderPermission().catch(() => false);
+
   const update = async (patch) => {
     const next = { ...prefs, ...patch };
-    if (patch.enabled && !(await ensureReminderPermission())) {
+    if (patch.enabled && !(await permitted())) {
       notify('Notifications are blocked — allow them in Android settings');
       return;
     }
@@ -54,7 +57,14 @@ function RemindersSection({ notify }) {
         <button
           type="button"
           className="btn"
-          onClick={async () => ((await ensureReminderPermission()) ? sendTestReminder() : notify('Notifications are blocked'))}
+          onClick={async () => {
+            if (!(await permitted())) return notify('Notifications are blocked — allow them in Android settings');
+            try {
+              await sendTestReminder();
+            } catch (e) {
+              notify(`Couldn't send a test notification: ${e.message}`);
+            }
+          }}
         >
           Send test notification
         </button>

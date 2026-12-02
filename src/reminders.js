@@ -122,6 +122,18 @@ export function listenForReminderActions() {
     if (actionId === 'done' && extra.taskId) {
       try {
         await patch(`/tasks/${extra.taskId}`, { status: 'done' });
+      } catch {
+        // Offline or signed out: say so instead of silently doing nothing.
+        await ensureChannel();
+        await LocalNotifications.schedule({
+          notifications: [{
+            id: stableId(`done-failed:${extra.taskId}:${Date.now()}`),
+            channelId: CHANNEL,
+            title: `Couldn't mark “${extra.title || 'task'}” done`,
+            body: 'Flow could not reach your server. Open Flow to try again.',
+            schedule: { at: new Date(Date.now() + 1000) },
+          }],
+        }).catch(() => {});
       } finally {
         window.dispatchEvent(new Event('flow:refresh'));
       }
