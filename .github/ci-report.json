@@ -24,7 +24,7 @@
   "coverage": [
     { "label": "App JavaScript (unit + component, one run)", "from": ["app"] },
     { "label": "Android Java (JVM tests)", "from": ["android"] },
-    { "label": "Overall", "bold": true, "details": true, "from": ["app", "android"] }
+    { "label": "Overall", "bold": true, "details": true, "from": ["app", "android"], "thresholds": { "lines": 100, "statements": 100, "functions": 100, "branches": 100 } }
   ],
   "coverageNote": "Coverage is measured for the app's own JavaScript (src/), by one Vitest run of the unit and component tests, and its Android Java, by the Robolectric JVM tests (JaCoCo). End-to-end tests aren't measured: Chromium drops coverage of a page once the test navigates away, and the production bundle's code shape doesn't line up with the test build's. The shared UI's coverage is reported on the server repo's PRs."
 }
