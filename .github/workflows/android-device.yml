@@ -1,0 +1,49 @@
+name: Android device tests
+
+# Instrumented tests on a real Android emulator (intents, URIs, plugin glue).
+# Separate from CI and not a required check: emulators are slow to boot.
+on:
+  push:
+    branches: [master]
+  pull_request:
+    paths: ['android/**', '.github/workflows/android-device.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    name: emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: flow_calendar_app }
+      - uses: actions/checkout@v7
+        with: { repository: shreyasajj/flow-calander, ref: master, path: flow_calendar_server }
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: flow_calendar_app/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - run: npm ci && npm run build && npx cap sync android
+        working-directory: flow_calendar_app
+      - name: Run instrumented tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          working-directory: flow_calendar_app/android
+          script: ./gradlew connectedDebugAndroidTest --stacktrace

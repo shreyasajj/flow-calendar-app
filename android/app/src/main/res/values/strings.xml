@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Flow</string>
+    <string name="title_activity_main">Flow</string>
+    <string name="package_name">com.flowcalendar.app</string>
+    <string name="custom_url_scheme">com.flowcalendar.app</string>
+    <string name="widget_title">◆ Flow · Next up</string>
+    <string name="widget_empty">Nothing scheduled soon. Open Flow to sync.</string>
+    <string name="widget_description">Your next scheduled blocks, with quick add</string>
+    <string name="shortcut_voice">Add a task by voice</string>
+    <string name="shortcut_voice_short">Voice add</string>
+    <string name="shortcut_task">New task</string>
+    <string name="shortcut_task_short">New task</string>
+    <string name="tile_label">Flow voice</string>
+</resources>

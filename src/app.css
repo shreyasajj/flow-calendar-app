@@ -1,0 +1,14 @@
+/* Styles specific to the standalone app shell (shared UI styles come from the server's web/src/styles.css). */
+.connect-card { width: min(360px, calc(100vw - 32px)); }
+.connect-card input { width: 100%; }
+.connect-hint { margin: 0; line-height: 1.5; }
+.connect-hint code { color: var(--text); font-size: 12px; }
+
+.settings-body section > label:not(.workday-toggle) {
+  display: flex; flex-direction: column; gap: 5px; margin-top: 10px;
+  font-size: 12px; color: var(--text-dim); max-width: 220px;
+}
+.settings-body section > .workday-toggle { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+
+/* Android runs edge-to-edge (viewport-fit=cover): keep content below the status bar. */
+.app, .login-screen, .center-screen { padding-top: env(safe-area-inset-top); }

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_voice"
+        android:shortcutId="voice"
+        android:shortcutLongLabel="@string/shortcut_voice"
+        android:shortcutShortLabel="@string/shortcut_voice_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="flow-action://voice"
+            android:targetClass="com.flowcalendar.app.MainActivity"
+            android:targetPackage="com.flowcalendar.app" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_task"
+        android:shortcutId="task"
+        android:shortcutLongLabel="@string/shortcut_task"
+        android:shortcutShortLabel="@string/shortcut_task_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="flow-action://task"
+            android:targetClass="com.flowcalendar.app.MainActivity"
+            android:targetPackage="com.flowcalendar.app" />
+    </shortcut>
+</shortcuts>
