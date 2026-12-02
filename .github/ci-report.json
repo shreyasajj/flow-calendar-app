@@ -15,15 +15,13 @@
     { "label": "Android lint", "androidLint": "lint/android.xml" }
   ],
   "suites": [
-    { "label": "Unit — app", "note": "reminders, widget data, URL handling, Android plugin glue · happy + unhappy paths", "junit": "tests/app-unit.xml", "coverage": "app-unit" },
+    { "label": "Unit — app", "note": "reminders, widget data, URL handling, Android plugin glue · happy + unhappy paths", "junit": "tests/app.xml", "filter": "test/unit/" },
     { "label": "Unit — Android (JVM)", "note": "home-screen widget", "junit": "tests/android/" },
-    { "label": "Component — app", "note": "connect screen, settings (browser + Android) · happy + unhappy paths", "junit": "tests/app-component.xml", "coverage": "app-component" },
+    { "label": "Component — app", "note": "connect screen, settings (browser + Android) · happy + unhappy paths", "junit": "tests/app.xml", "filter": "test/components/" },
     { "label": "Integration — end-to-end", "note": "real Flow server, built PWA, Chromium desktop + Pixel 7 · happy paths", "junit": "tests/e2e.xml" }
   ],
   "coverage": [
-    { "label": "Unit", "from": ["app-unit"] },
-    { "label": "Component", "from": ["app-component"] },
-    { "label": "Overall (app code, unit + component)", "bold": true, "details": true, "from": ["app-unit", "app-component"] }
+    { "label": "Overall (app code, unit + component, one run)", "bold": true, "details": true, "from": ["app"] }
   ],
-  "coverageNote": "Coverage is measured for the app's own JavaScript (src/). End-to-end and Android tests aren't measured; the shared UI's coverage is reported on the server repo's PRs."
+  "coverageNote": "Coverage is measured for the app's own JavaScript (src/) by one Vitest run of the unit and component tests. End-to-end tests aren't measured: Chromium drops coverage of a page once the test navigates away, and the production bundle's code shape doesn't line up with the test build's. The shared UI's coverage is reported on the server repo's PRs."
 }
