@@ -1,0 +1,256 @@
+// setupNative() and the native speech bridge, with every Capacitor plugin faked.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const cap = vi.hoisted(() => ({
+  native: true,
+  FlowIntent: { getPending: vi.fn(), addListener: vi.fn() },
+  FlowWidget: { update: vi.fn() },
+  App: { addListener: vi.fn(), minimizeApp: vi.fn() },
+  Speech: {
+    available: vi.fn(), checkPermissions: vi.fn(), requestPermissions: vi.fn(),
+    removeAllListeners: vi.fn(), addListener: vi.fn(), start: vi.fn(), stop: vi.fn(),
+  },
+  reminders: { syncReminders: vi.fn(), listenForReminderActions: vi.fn() },
+  setPlatform: vi.fn(),
+}));
+vi.mock('@capacitor/core', () => ({
+  Capacitor: { isNativePlatform: () => cap.native },
+  registerPlugin: (name) => cap[name],
+}));
+vi.mock('@capacitor/app', () => ({ App: cap.App }));
+vi.mock('@capacitor-community/speech-recognition', () => ({ SpeechRecognition: cap.Speech }));
+vi.mock('@flow/platform.js', () => ({ setPlatform: cap.setPlatform }));
+vi.mock('../../src/reminders.js', () => cap.reminders);
+
+const H = 60 * 60 * 1000;
+const S = cap.Speech;
+
+/** Import a fresh native.js (isNative is read at import time) and run setupNative(). */
+async function start({ native = true } = {}) {
+  cap.native = native;
+  vi.resetModules();
+  const mod = await import('../../src/native.js');
+  await mod.setupNative();
+  return mod;
+}
+const hooks = () => cap.setPlatform.mock.calls.at(-1)[0];
+const listener = (mock, event) => mock.mock.calls.find(([name]) => name === event)[1];
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  cap.FlowIntent.getPending.mockResolvedValue(null);
+  cap.FlowIntent.addListener.mockResolvedValue({ remove: vi.fn() });
+  cap.FlowWidget.update.mockResolvedValue();
+  cap.App.addListener.mockResolvedValue({ remove: vi.fn() });
+  cap.reminders.listenForReminderActions.mockResolvedValue();
+  S.available.mockResolvedValue({ available: true });
+  S.checkPermissions.mockResolvedValue({ speechRecognition: 'granted' });
+  S.requestPermissions.mockResolvedValue({ speechRecognition: 'granted' });
+  S.removeAllListeners.mockResolvedValue();
+  S.addListener.mockResolvedValue({ remove: vi.fn() });
+  S.start.mockReturnValue(new Promise(() => {})); // listening until the test says otherwise
+  S.stop.mockResolvedValue();
+});
+afterEach(() => {
+  window.history.replaceState(null, '', '/');
+  document.body.innerHTML = '';
+});
+
+describe('setupNative', () => {
+  it('does nothing in the browser', async () => {
+    const { isNative } = await start({ native: false });
+    expect(isNative).toBe(false);
+    expect(cap.setPlatform).not.toHaveBeenCalled();
+    expect(cap.FlowIntent.getPending).not.toHaveBeenCalled();
+    expect(cap.App.addListener).not.toHaveBeenCalled();
+  });
+
+  it('pushes the next 48h to the widget on each refresh (max 20, only title/start/end/kind)', async () => {
+    await start();
+    const now = Date.now();
+    const tasks = Array.from({ length: 25 }, (_, i) => ({ id: `t${i}`, title: `Task ${i}`, status: 'todo', priority: 'high' }));
+    const blocks = tasks.map((t, i) => ({ id: `b${i}`, task_id: t.id, start_ts: now + (i + 1) * H, end_ts: now + (i + 1) * H + 30 * 60 * 1000 }));
+    const data = {
+      tasks,
+      schedule: { blocks },
+      events: [{ id: 'far', title: 'In three days', start_ts: now + 72 * H, end_ts: now + 73 * H, all_day: 0 }],
+    };
+    hooks().onData(data);
+    expect(cap.reminders.syncReminders).toHaveBeenCalledWith(data);
+    const { items } = cap.FlowWidget.update.mock.calls[0][0];
+    expect(items).toHaveLength(20);
+    expect(items[0]).toEqual({ title: 'Task 0', start: blocks[0].start_ts, end: blocks[0].end_ts, kind: 'task' });
+    expect(items.every((it) => Object.keys(it).join() === 'title,start,end,kind')).toBe(true);
+  });
+
+  it('widget errors are swallowed', async () => {
+    await start();
+    cap.FlowWidget.update.mockRejectedValue(new Error('No widget placed'));
+    expect(() => hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [] })).not.toThrow();
+    await flush();
+    expect(cap.FlowWidget.update).toHaveBeenCalledOnce();
+  });
+
+  it('reminder action errors at startup are swallowed', async () => {
+    cap.reminders.listenForReminderActions.mockRejectedValue(new Error('not implemented'));
+    await start();
+    await flush();
+    expect(cap.App.addListener).toHaveBeenCalledWith('backButton', expect.any(Function));
+  });
+
+  it('a share launch opens voice with the text', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'voice', text: 'buy milk & eggs' });
+    await start();
+    expect(window.location.search).toBe('?share=buy%20milk%20%26%20eggs');
+  });
+
+  it('a voice launch without text (widget mic, quick-settings tile) opens voice empty', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'voice' });
+    await start();
+    expect(window.location.search).toBe('?share=');
+  });
+
+  it('a shortcut launch opens a new task', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'task' });
+    await start();
+    expect(window.location.search).toBe('?new=task');
+  });
+
+  it('an unknown launch request changes nothing', async () => {
+    for (const pending of [{ modal: 'calendar' }, {}, null]) {
+      cap.FlowIntent.getPending.mockResolvedValue(pending);
+      await start();
+      expect(window.location.search).toBe('');
+    }
+  });
+
+  it("a missing FlowIntent plugin doesn't break startup", async () => {
+    cap.FlowIntent.getPending.mockRejectedValue(new Error('"FlowIntent" plugin is not implemented on android'));
+    cap.FlowIntent.addListener.mockRejectedValue(new Error('"FlowIntent" plugin is not implemented on android'));
+    await start();
+    await flush();
+    expect(window.location.search).toBe('');
+    expect(cap.App.addListener).toHaveBeenCalledWith('backButton', expect.any(Function));
+  });
+
+  it('an open request while running dispatches flow:open', async () => {
+    await start();
+    const onOpen = listener(cap.FlowIntent.addListener, 'open');
+    const seen = [];
+    const record = (e) => seen.push(e.detail);
+    window.addEventListener('flow:open', record);
+    onOpen({ modal: 'task' });
+    onOpen({});
+    onOpen(null);
+    window.removeEventListener('flow:open', record);
+    expect(seen).toEqual([{ modal: 'task' }]);
+  });
+
+  it('back closes the top modal, else minimises the app', async () => {
+    await start();
+    const back = listener(cap.App.addListener, 'backButton');
+    document.body.innerHTML = `
+      <div class="modal-backdrop"><div class="modal-header"><button class="icon-btn" id="under">✕</button></div></div>
+      <div class="modal-backdrop"><div class="modal-header"><button class="icon-btn" id="top">✕</button></div></div>`;
+    const clicked = [];
+    for (const id of ['under', 'top']) document.getElementById(id).addEventListener('click', () => clicked.push(id));
+    back();
+    expect(clicked).toEqual(['top']);
+    expect(cap.App.minimizeApp).not.toHaveBeenCalled();
+
+    document.body.innerHTML = '<div class="modal-backdrop"><p>No close button</p></div>';
+    back();
+    expect(cap.App.minimizeApp).not.toHaveBeenCalled();
+
+    document.body.innerHTML = '';
+    back();
+    expect(cap.App.minimizeApp).toHaveBeenCalledOnce();
+  });
+});
+
+describe('native speech', () => {
+  const speech = async () => { await start(); return hooks().speech; };
+  /** Start listening and wait until the recognizer has been started. */
+  async function listening(opts = {}) {
+    const s = await speech();
+    const result = s.listen(opts);
+    await vi.waitFor(() => expect(S.start).toHaveBeenCalled());
+    return {
+      result,
+      partial: (matches) => listener(S.addListener, 'partialResults')({ matches }),
+      state: (status) => listener(S.addListener, 'listeningState')({ status }),
+    };
+  }
+
+  it('available() reports the plugin, and is false when the plugin throws', async () => {
+    const s = await speech();
+    expect(await s.available()).toBe(true);
+    S.available.mockRejectedValue(new Error('not implemented'));
+    expect(await s.available()).toBe(false);
+  });
+
+  it('asks for permission and rejects when denied', async () => {
+    S.checkPermissions.mockResolvedValue({ speechRecognition: 'prompt' });
+    S.requestPermissions.mockResolvedValue({ speechRecognition: 'denied' });
+    const s = await speech();
+    await expect(s.listen({})).rejects.toThrow('Microphone permission was denied.');
+    expect(S.requestPermissions).toHaveBeenCalledOnce();
+    expect(S.start).not.toHaveBeenCalled();
+  });
+
+  it('listens once permission is granted on asking', async () => {
+    S.checkPermissions.mockResolvedValue({ speechRecognition: 'prompt' });
+    await listening();
+    expect(S.requestPermissions).toHaveBeenCalledOnce();
+    expect(S.start).toHaveBeenCalledWith({ language: navigator.language, maxResults: 1, partialResults: true, popup: false });
+  });
+
+  it('returns the last partial result when listening stops', async () => {
+    const onPartial = vi.fn();
+    const { result, partial, state } = await listening({ onPartial });
+    partial(['buy']);
+    partial(['buy milk']);
+    partial([]);
+    partial(undefined);
+    state('started');
+    expect(onPartial.mock.calls).toEqual([['buy'], ['buy milk']]);
+    state('stopped');
+    await expect(result).resolves.toBe('buy milk');
+    expect(S.removeAllListeners).toHaveBeenCalledTimes(2); // before starting, and when done
+  });
+
+  it('without a phone language it listens in US English', async () => {
+    Object.defineProperty(navigator, 'language', { value: '', configurable: true });
+    try {
+      await listening();
+      expect(S.start.mock.calls[0][0].language).toBe('en-US');
+    } finally {
+      delete navigator.language;
+    }
+  });
+
+  it('"no match" resolves with what was heard', async () => {
+    let fail;
+    S.start.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    const { result, partial } = await listening();
+    partial(['hello']);
+    fail(new Error('No match'));
+    await expect(result).resolves.toBe('hello');
+  });
+
+  it('other errors are explained', async () => {
+    S.start.mockRejectedValueOnce(new Error('Network error'));
+    const s = await speech();
+    await expect(s.listen({})).rejects.toThrow(/needs a network connection/);
+    S.start.mockRejectedValueOnce({});
+    await expect(s.listen({})).rejects.toThrow('Speech recognition failed');
+  });
+
+  it('stop() swallows errors', async () => {
+    const s = await speech();
+    S.stop.mockRejectedValue(new Error('Not listening'));
+    await expect(s.stop()).resolves.toBeUndefined();
+    expect(S.stop).toHaveBeenCalledOnce();
+  });
+});
