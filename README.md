@@ -115,6 +115,7 @@ from the internet, use HTTPS.
 
 | Command | Kind | What it runs |
 |---|---|---|
+| `npm run lint` | Lint | ESLint (recommended rules + React's rules of hooks) on the app's code and tests |
 | `npm test` | Unit + component: **happy and unhappy paths** | Reminder scheduling and its Android plugin calls (permission denied, plugin errors, "Mark done" while offline), widget data, URL handling, the connect screen (timeouts, server errors, not-a-Flow-server), and the settings screen in the browser and on Android |
 | `npx playwright test` | End-to-end integration: **happy paths only** | A real `flow_calendar_server` with a fresh database, the built PWA served from another origin (so CORS is real), and Chromium in desktop and Pixel 7 layouts: connect, sign in, create and complete tasks, share target, switch servers |
 | `cd android && ./gradlew testDebugUnitTest lintDebug` | Unit | JVM tests for the widget, plus Android lint |
@@ -125,7 +126,7 @@ Failure handling (wrong password, offline, unreachable or wrong servers) is test
 ## CI/CD
 
 - **CI on every PR** (all required for `master`):
-  - `test`, `e2e` and `android` (lint, JVM tests, APK build)
+  - `lint` (ESLint), `test`, `e2e` and `android` (Android lint, JVM tests, APK build)
   - `audit` (npm audit) and `dependency-review`
   - `codeql` for JavaScript, Java/Kotlin and workflow files; fails on open high or critical alerts
 - CI checks out `flow_calendar_server` next to the app. A nightly CI run catches breakage caused by server-side UI changes.

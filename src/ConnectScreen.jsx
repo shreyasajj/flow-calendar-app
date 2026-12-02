@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { getServerUrl, setServerUrl } from '@flow/api.js';
 
 export function normalize(input) {
@@ -23,10 +23,11 @@ async function probe(url) {
     if (auth.ok && 'required' in (await auth.json().catch(() => ({})))) return;
     throw new Error(`Server responded with ${res.status}.`);
   } catch (e) {
-    if (e.name === 'AbortError') throw new Error('Timed out — is the server running and reachable from this device?');
+    if (e.name === 'AbortError') throw new Error('Timed out — is the server running and reachable from this device?', { cause: e });
     if (e instanceof TypeError) {
       throw new Error(
         'Could not connect. Check the address, that this device can reach it, and that the server allows this app (CORS_ORIGINS).',
+        { cause: e },
       );
     }
     throw e;

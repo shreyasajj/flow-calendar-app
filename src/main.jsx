@@ -1,4 +1,3 @@
-import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from '@flow/App.jsx';
 import { getServerUrl } from '@flow/api.js';
