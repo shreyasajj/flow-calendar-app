@@ -38,6 +38,16 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - run: npm ci && npm run build && npx cap sync android
         working-directory: flow_calendar_app
+      # Resolve dependencies and build the test APKs first, retrying: Maven
+      # Central sometimes answers 429 (Too Many Requests) to busy CI runners.
+      - name: Build app and test APKs
+        working-directory: flow_calendar_app/android
+        run: |
+          for i in 1 2 3; do
+            ./gradlew assembleDebug assembleDebugAndroidTest && exit 0
+            echo "Gradle failed (attempt $i); retrying in $((i * 30))s"; sleep $((i * 30))
+          done
+          exit 1
       - name: Run instrumented tests
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:

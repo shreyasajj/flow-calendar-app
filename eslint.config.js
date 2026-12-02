@@ -25,7 +25,7 @@ export default [
     },
   },
   {
-    files: ['test/**', '*.config.js'],
+    files: ['test/**', '*.config.js', '.github/**'],
     languageOptions: { globals: { ...globals.node, ...globals.browser } },
   },
 ];
