@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { getServerUrl, setServerUrl } from '@flow/api.js';
+import { browserLoginUrl } from './oidc.js';
 
 export function normalize(input) {
   let url = input.trim().replace(/\/+$/, '');
@@ -58,7 +59,7 @@ export default function ConnectScreen() {
     try {
       const auth = await probe(target);
       if (auth.oidc && !auth.password) {
-        setOidcUrl(target);
+        setOidcUrl(browserLoginUrl(target));
         setBusy(false);
         return;
       }

@@ -211,7 +211,7 @@ describe('Authelia servers', () => {
       ? { app: 'flow-calendar', authRequired: true }
       : { required: true, oidc: true, password: false })));
     await connect();
-    expect(await screen.findByRole('link', { name: 'Open Flow with Authelia' })).toHaveAttribute('href', 'https://flow.example.com');
+    expect(await screen.findByRole('link', { name: 'Open Flow with Authelia' })).toHaveAttribute('href', 'https://flow.example.com/');
     expect(screen.getByRole('link')).toHaveAttribute('rel', 'noopener noreferrer');
     expect(localStorage.getItem('flow_server_url')).toBe('https://previous.example.com');
     expect(localStorage.getItem('flow_token')).toBe('existing');
