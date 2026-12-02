@@ -39,6 +39,8 @@ jobs:
         run: |
           mkdir -p reports/lint
           npx eslint . -f json -o reports/lint/app.json || npm run lint # print the problems readably, and fail
+      - name: Tests for the PR report script
+        run: node --test '.github/scripts/*.test.mjs'
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with: { name: report-lint, path: reports/, retention-days: 7 }
@@ -60,12 +62,10 @@ jobs:
           cache-dependency-path: flow_calendar_app/package-lock.json
       - run: npm ci
         working-directory: flow_calendar_app
-      - name: Unit tests (happy + unhappy paths)
-        run: npx vitest run test/unit --coverage --coverage.reportsDirectory="$REPORTS/coverage/app-unit" --reporter=default --reporter=junit --outputFile.junit="$REPORTS/tests/app-unit.xml"
-        working-directory: flow_calendar_app
-      - name: Component tests (happy + unhappy paths)
-        if: ${{ !cancelled() }}
-        run: npx vitest run test/components --coverage --coverage.reportsDirectory="$REPORTS/coverage/app-component" --reporter=default --reporter=junit --outputFile.junit="$REPORTS/tests/app-component.xml"
+      # One run for unit + component tests: V8 coverage from separate runs can't be
+      # merged per branch. The report splits the test counts by folder.
+      - name: Unit + component tests (happy + unhappy paths)
+        run: npx vitest run --coverage --coverage.reportsDirectory="$REPORTS/coverage/app" --reporter=default --reporter=junit --outputFile.junit="$REPORTS/tests/app.xml"
         working-directory: flow_calendar_app
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -137,14 +137,15 @@ jobs:
       - name: Build web + sync into Android
         run: npm run build && npx cap sync android
         working-directory: flow_calendar_app
-      - name: Lint, JVM unit tests, debug APK
-        run: ./gradlew lintDebug testDebugUnitTest assembleDebug assembleDebugAndroidTest --stacktrace
+      - name: Lint, JVM unit tests (Robolectric) with coverage, debug APK
+        run: ./gradlew lintDebug testDebugUnitTest jacocoTestReport assembleDebug assembleDebugAndroidTest --stacktrace
         working-directory: flow_calendar_app/android
       - name: Collect results for the PR report
         if: ${{ !cancelled() }}
         run: |
-          mkdir -p reports/tests/android reports/lint
+          mkdir -p reports/tests/android reports/lint reports/coverage/android
           cp flow_calendar_app/android/app/build/test-results/testDebugUnitTest/*.xml reports/tests/android/ || true
+          cp flow_calendar_app/android/app/build/reports/jacoco/jacocoTestReport/jacocoTestReport.xml reports/coverage/android/jacoco.xml || true
           cp flow_calendar_app/android/app/build/reports/lint-results-debug.xml reports/lint/android.xml || true
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

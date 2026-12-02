@@ -90,6 +90,27 @@ describe('syncReminders — unhappy paths', () => {
   });
 });
 
+describe('syncReminders — limited phones', () => {
+  it('without notification channels or action buttons, reminders are still scheduled', async () => {
+    vi.resetModules(); // a fresh module, so the channel is set up again
+    const fresh = await import('../../src/reminders.js');
+    LN.createChannel.mockRejectedValue(new Error('not supported before Android 8'));
+    LN.registerActionTypes.mockRejectedValue(new Error('not implemented'));
+    await fresh.syncReminders(data());
+    expect(LN.createChannel).toHaveBeenCalledOnce();
+    expect(LN.schedule).toHaveBeenCalledOnce();
+  });
+
+  it('a permission prompt that fails does not stop the sync', async () => {
+    LN.checkPermissions.mockResolvedValueOnce({ display: 'prompt' });
+    LN.requestPermissions.mockRejectedValue(new Error('activity not ready'));
+    await syncReminders(data());
+    expect(LN.requestPermissions).toHaveBeenCalledOnce();
+    expect(localStorage.getItem('flow_reminders_asked')).toBe('1');
+    expect(LN.schedule).toHaveBeenCalledOnce();
+  });
+});
+
 describe('reminder actions', () => {
   const taskNotification = { id: 42, title: 'Up next: Deep work', extra: { flow: true, kind: 'task', taskId: 'a', title: 'Deep work' } };
 
@@ -128,6 +149,27 @@ describe('reminder actions', () => {
     await tapAction()('done', { id: 7, extra: { flow: true, kind: 'event', taskId: null } });
     expect(api.patch).not.toHaveBeenCalled();
     expect(LN.schedule).not.toHaveBeenCalled();
+  });
+
+  it('an action on a notification Flow did not create does nothing', async () => {
+    await tapAction()('done', { id: 9 });
+    expect(api.patch).not.toHaveBeenCalled();
+    expect(LN.schedule).not.toHaveBeenCalled();
+  });
+
+  it('"Mark done" offline on a reminder without a title still names a task', async () => {
+    api.patch.mockRejectedValue(new TypeError('Failed to fetch'));
+    await tapAction()('done', { id: 5, extra: { flow: true, kind: 'task', taskId: 'a' } });
+    expect(LN.schedule.mock.calls[0][0].notifications[0].title).toBe('Couldn\'t mark “task” done');
+  });
+
+  it('if even the failure notice cannot be shown, Flow still refreshes', async () => {
+    api.patch.mockRejectedValue(new TypeError('Failed to fetch'));
+    LN.schedule.mockRejectedValue(new Error('notifications blocked'));
+    const refreshed = vi.fn();
+    window.addEventListener('flow:refresh', refreshed, { once: true });
+    await expect(tapAction()('done', taskNotification)).resolves.toBeUndefined();
+    expect(refreshed).toHaveBeenCalled();
   });
 
   it('tapping the notification body (no action) does nothing', async () => {
