@@ -190,3 +190,50 @@ describe('<ConnectScreen> edge cases', () => {
     expect(await screen.findByText(/Timed out — is the server running/)).toBeInTheDocument();
   });
 });
+
+describe('Authelia servers', () => {
+  beforeEach(() => {
+    vi.stubGlobal('location', { ...window.location, reload: vi.fn(), origin: 'http://localhost' });
+  });
+  const connect = async () => {
+    render(<ConnectScreen />);
+    const input = screen.getByRole('textbox', { name: 'Server address' });
+    await userEvent.clear(input);
+    await userEvent.type(input, 'https://flow.example.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
+  };
+
+  it('offers the server browser app for OIDC-only login without replacing the current connection', async () => {
+    localStorage.setItem('flow_server_url', 'https://previous.example.com');
+    localStorage.setItem('flow_token', 'existing');
+    localStorage.setItem('flow_snapshot', '{}');
+    vi.stubGlobal('fetch', vi.fn(async (url) => json(String(url).endsWith('/health')
+      ? { app: 'flow-calendar', authRequired: true }
+      : { required: true, oidc: true, password: false })));
+    await connect();
+    expect(await screen.findByRole('link', { name: 'Open Flow with Authelia' })).toHaveAttribute('href', 'https://flow.example.com/');
+    expect(screen.getByRole('link')).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(localStorage.getItem('flow_server_url')).toBe('https://previous.example.com');
+    expect(localStorage.getItem('flow_token')).toBe('existing');
+    expect(localStorage.getItem('flow_snapshot')).toBe('{}');
+    expect(location.reload).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
+  });
+
+  it('connects normally when OIDC also permits password authentication', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url) => json(String(url).endsWith('/health')
+      ? { app: 'flow-calendar', authRequired: true }
+      : { required: true, oidc: true, password: true })));
+    await connect();
+    expect(localStorage.getItem('flow_server_url')).toBe('https://flow.example.com');
+    expect(location.reload).toHaveBeenCalled();
+  });
+
+  it('reports a failed sign-in probe and preserves the connection', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url) => String(url).endsWith('/health')
+      ? json({ app: 'flow-calendar', authRequired: true }) : json({}, 503)));
+    await connect();
+    expect(await screen.findByText('Sign-in check responded with 503.')).toBeInTheDocument();
+    expect(location.reload).not.toHaveBeenCalled();
+  });
+});
