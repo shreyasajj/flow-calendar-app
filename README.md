@@ -1,0 +1,137 @@
+# ◆ Flow — app (PWA + Android)
+
+The Flow Calendar client app. It connects to your self-hosted
+[`flow_calendar_server`](../flow_calendar_server) and runs as:
+
+- **an Android app** (Capacitor), and
+- **an installable PWA / website** you can host anywhere (static files only).
+
+The server still serves its own built-in web UI. This app reuses that same UI code
+(`flow_calendar_server/web/src`) instead of copying it, so a UI change shows up everywhere.
+
+On first launch you enter your server's address (e.g. `https://flow.example.com`,
+`http://192.168.1.20:3000`, or a Tailscale name). The app checks it's a Flow server,
+then signs in with the server's `APP_PASSWORD` if it has one.
+
+## What the app adds
+
+| Feature | Where |
+|---|---|
+| **Connect to any Flow server**, switch servers / sign out from Settings | PWA + Android |
+| **Offline view**: shows your last synced plan when the server can't be reached, retries automatically | PWA + Android (also in the server's web UI) |
+| **Native voice capture**: Android's own speech recognition (browser speech recognition doesn't work in Android's WebView). If the server has Whisper set up, that's used instead | Android |
+| **Reminders**: a notification N minutes before each scheduled block (and optionally each event), with **✓ Mark done** and **Snooze 10 min** buttons. These are rebuilt on every refresh because Flow replans constantly | Android |
+| **Home-screen widget "Next up"**: your next 3 blocks, plus 🎤 and ＋ buttons | Android |
+| **Quick-settings tile "Flow voice"** and **long-press shortcuts** (Voice add / New task) | Android |
+| **Share → Flow**: share text from any app (email, chat, browser) to *Add to Flow* and the AI capture opens with it filled in | Android + installed PWA (`share_target`) |
+| **Back button** closes dialogs before leaving the app | Android |
+
+## Layout
+
+```
+flow_calendar_app/
+├── src/
+│   ├── main.jsx          # shows the connect screen, or the shared Flow UI
+│   ├── ConnectScreen.jsx # enter and verify the server URL
+│   ├── AppSettings.jsx   # "Server" + "Reminders" sections added to Settings
+│   ├── native.js         # Android: speech, share/shortcut/widget/tile intents, back button
+│   ├── reminders.js      # local notifications before blocks/events, Done/Snooze actions
+│   └── upcoming.js       # "what's next" logic shared by reminders and the widget
+├── public/               # PWA manifest, service worker, icons
+├── android/              # Capacitor Android project (committed)
+│   └── app/src/main/java/com/flowcalendar/app/
+│       ├── FlowIntentPlugin.java  # share sheet, flow-action://voice|task
+│       ├── NextUpWidget.java      # home-screen widget (+ WidgetPlugin.java)
+│       └── VoiceTileService.java  # quick-settings tile
+├── capacitor.config.json
+└── vite.config.js        # alias @flow → ../flow_calendar_server/web/src
+```
+
+The build expects `flow_calendar_server` checked out **next to** this folder. If it's
+somewhere else, set `FLOW_SERVER_DIR=/path/to/flow_calendar_server`.
+
+## Server setup
+
+The server always accepts requests from the Android app's origins (`https://localhost`,
+`capacitor://localhost`). If you **host the PWA on its own domain**, allow that domain too:
+
+```yaml
+# flow_calendar_server/docker-compose.yml
+environment:
+  - CORS_ORIGINS=https://flow-app.example.com
+```
+
+Auth uses the `x-auth-token` header, not cookies, so allowing an origin gives it no access by
+itself. Callers still need the password.
+
+## Develop
+
+```bash
+npm install
+npm run dev            # http://localhost:5174
+```
+
+In dev, `/api` is proxied to `http://localhost:3000` (override with `FLOW_SERVER=http://host:port`).
+On the connect screen, enter `http://localhost:5174` and no CORS setup is needed.
+
+## Build the PWA
+
+```bash
+npm run build          # → dist/  (static; host it on any web server / Pages / Netlify)
+```
+
+HTTPS is required for installing the PWA and using the microphone.
+
+## Build the Android app
+
+Requirements: Android Studio (it includes the JDK and SDK). Gradle downloads a Java 21
+toolchain automatically if needed.
+
+```bash
+npm run android:sync   # build web + copy into android/
+npm run android:open   # open in Android Studio → Run ▶ on a device/emulator
+# or, from the command line:
+npm run android:apk    # → android/app/build/outputs/apk/debug/app-debug.apk
+npm run android:run    # build and install on a connected device
+```
+
+If `java` isn't on your PATH, point Gradle at Android Studio's JDK:
+
+```bash
+export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"   # macOS
+```
+
+**Plain-HTTP servers** (e.g. `http://192.168.1.20:3000` on your LAN) work on Android:
+cleartext and mixed content are enabled in `capacitor.config.json`. For anything reachable
+from the internet, use HTTPS.
+
+### Release build
+
+1. Create a keystore: `keytool -genkey -v -keystore flow-release.jks -alias flow -keyalg RSA -keysize 2048 -validity 10000`
+2. Android Studio → *Build → Generate Signed App Bundle / APK*, or configure `signingConfigs`
+   in `android/app/build.gradle`. Keystores are git-ignored, so keep yours backed up.
+
+## Tests
+
+| Command | What it runs |
+|---|---|
+| `npm test` | Vitest unit tests (reminders, widget data, URL handling) and component tests (connect screen, settings) |
+| `npx playwright test` | **End-to-end against real services.** Starts a real `flow_calendar_server` with a fresh database, serves the built PWA on another origin (so CORS is real), and drives Chromium in desktop and Pixel-7 layouts: connect, sign in, create and complete tasks, share target, offline mode, switching servers |
+| `cd android && ./gradlew testDebugUnitTest lintDebug` | JVM unit tests for the widget, plus Android lint |
+| `cd android && ./gradlew connectedDebugAndroidTest` | Instrumented tests on a connected phone or emulator (real Intents and URIs) |
+
+## CI/CD
+
+- **CI on every PR** (all required for `master`):
+  - `test`, `e2e` and `android` (lint, JVM tests, APK build)
+  - `audit` (npm audit) and `dependency-review`
+  - `codeql` for JavaScript, Java/Kotlin and workflow files; fails on open high or critical alerts
+- CI checks out `flow_calendar_server` next to the app. A nightly CI run catches breakage caused by server-side UI changes.
+- **Build on every merge to `master`:** a GitHub Release `v1.0.N` with the APK and a zip of the PWA. The APK is release-signed if the `FLOW_KEYSTORE_BASE64`, `FLOW_KEYSTORE_PASSWORD`, `FLOW_KEY_ALIAS` and `FLOW_KEY_PASSWORD` secrets are set, and debug-signed otherwise.
+- **Emulator tests** (`android-device.yml`) run the instrumented tests on an Android emulator. This isn't a required check because emulators are slow to start.
+- **Dependabot** (npm, Gradle, Actions): PRs that pass CI are merged automatically, followed by a build. **Auto-fix** runs nightly: it opens `npm audit fix` PRs, and fixes CodeQL alerts with Claude when the `ANTHROPIC_API_KEY` secret is set.
+
+### Changing the app id or name
+
+`appId` / `appName` in `capacitor.config.json`, `applicationId` in `android/app/build.gradle`,
+and `android/app/src/main/res/values/strings.xml`.
