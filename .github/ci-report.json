@@ -1,0 +1,29 @@
+{
+  "title": "CI",
+  "stripPrefixes": ["flow_calendar_app/"],
+  "checks": [
+    { "job": "lint", "label": "Lint (ESLint)" },
+    { "job": "test", "label": "Unit + component tests, PWA build" },
+    { "job": "e2e", "label": "End-to-end tests (Playwright)" },
+    { "job": "android", "label": "Android: lint, JVM tests, APK build" },
+    { "job": "audit", "label": "npm audit" },
+    { "job": "dependency-review", "label": "Dependency review" },
+    { "job": "codeql", "label": "CodeQL (JavaScript, Java/Kotlin, workflows)" }
+  ],
+  "lint": [
+    { "label": "ESLint — app", "eslint": "lint/app.json" },
+    { "label": "Android lint", "androidLint": "lint/android.xml" }
+  ],
+  "suites": [
+    { "label": "Unit — app", "note": "reminders, widget data, URL handling, Android plugin glue · happy + unhappy paths", "junit": "tests/app-unit.xml", "coverage": "app-unit" },
+    { "label": "Unit — Android (JVM)", "note": "home-screen widget", "junit": "tests/android/" },
+    { "label": "Component — app", "note": "connect screen, settings (browser + Android) · happy + unhappy paths", "junit": "tests/app-component.xml", "coverage": "app-component" },
+    { "label": "Integration — end-to-end", "note": "real Flow server, built PWA, Chromium desktop + Pixel 7 · happy paths", "junit": "tests/e2e.xml" }
+  ],
+  "coverage": [
+    { "label": "Unit", "from": ["app-unit"] },
+    { "label": "Component", "from": ["app-component"] },
+    { "label": "Overall (app code, unit + component)", "bold": true, "details": true, "from": ["app-unit", "app-component"] }
+  ],
+  "coverageNote": "Coverage is measured for the app's own JavaScript (src/). End-to-end and Android tests aren't measured; the shared UI's coverage is reported on the server repo's PRs."
+}

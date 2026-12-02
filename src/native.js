@@ -1,0 +1,130 @@
+// Native (Android) integrations, wired into the shared UI through its
+// platform hooks. Everything here is a no-op in the browser/PWA.
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
+import { SpeechRecognition } from '@capacitor-community/speech-recognition';
+import { setPlatform } from '@flow/platform.js';
+import { syncReminders, listenForReminderActions } from './reminders.js';
+import { upcomingItems } from './upcoming.js';
+
+export const isNative = Capacitor.isNativePlatform();
+
+// Small plugins in android/app/src/main/java/com/flowcalendar/app/
+const FlowIntent = registerPlugin('FlowIntent'); // share sheet, shortcuts, widget & tile buttons
+const FlowWidget = registerPlugin('FlowWidget'); // home-screen "Next up" widget
+
+/** Push the next items to the home-screen widget (it drops past ones itself). */
+function updateWidget(data) {
+  const now = Date.now();
+  const items = upcomingItems(data, { now, until: now + 48 * 60 * 60 * 1000 })
+    .slice(0, 20)
+    .map(({ title, start, end, kind }) => ({ title, start, end, kind }));
+  return FlowWidget.update({ items }).catch(() => {});
+}
+
+/** Turn a native "open" request into URL params (at launch) the shared UI understands. */
+function launchUrlFor({ modal, text }) {
+  if (modal === 'voice') return `/?share=${encodeURIComponent(text || '')}`;
+  if (modal === 'task') return '/?new=task';
+  return null;
+}
+
+/** Android's recognizer errors are terse; say what to do instead. Exported for tests. */
+export function explainSpeechError(message = '') {
+  if (/client side|not available|no recognition|recognizer busy|bind/i.test(message)) {
+    return 'This phone has no working speech-recognition service (for example the Google app is disabled, or another '
+      + 'app like Home Assistant is the default). Type your task instead, or set up a Whisper server under '
+      + 'Settings → Local speech-to-text for fully local voice input.';
+  }
+  if (/network/i.test(message)) return 'Speech recognition needs a network connection on this phone. Try again or type instead.';
+  if (/permission|insufficient/i.test(message)) return 'Microphone permission was denied. Allow it in Android Settings → Apps → Flow.';
+  return message || 'Speech recognition failed';
+}
+
+const nativeSpeech = {
+  async available() {
+    try {
+      const { available } = await SpeechRecognition.available();
+      return available;
+    } catch {
+      return false;
+    }
+  },
+
+  async listen({ onPartial }) {
+    let { speechRecognition } = await SpeechRecognition.checkPermissions();
+    if (speechRecognition !== 'granted') ({ speechRecognition } = await SpeechRecognition.requestPermissions());
+    if (speechRecognition !== 'granted') throw new Error('Microphone permission was denied.');
+
+    await SpeechRecognition.removeAllListeners();
+    let latest = '';
+    return new Promise((resolve, reject) => {
+      const done = () => {
+        SpeechRecognition.removeAllListeners();
+        resolve(latest);
+      };
+      SpeechRecognition.addListener('partialResults', ({ matches }) => {
+        if (matches?.[0]) {
+          latest = matches[0];
+          onPartial?.(latest);
+        }
+      });
+      SpeechRecognition.addListener('listeningState', ({ status }) => status === 'stopped' && done());
+      SpeechRecognition.start({
+        language: navigator.language || 'en-US',
+        maxResults: 1,
+        partialResults: true,
+        popup: false,
+      }).catch((e) => {
+        SpeechRecognition.removeAllListeners();
+        // "No match" just means silence — return what we have.
+        if (/no match/i.test(e.message || '')) resolve(latest);
+        else reject(new Error(explainSpeechError(e.message)));
+      });
+    });
+  },
+
+  stop() {
+    return SpeechRecognition.stop().catch(() => {});
+  },
+};
+
+/** Closes the top-most modal of the shared UI, if any. */
+function closeTopModal() {
+  const backdrops = document.querySelectorAll('.modal-backdrop');
+  const top = backdrops[backdrops.length - 1];
+  if (!top) return false;
+  const close = top.querySelector('.modal-header .icon-btn');
+  if (close) close.click();
+  return true;
+}
+
+export async function setupNative() {
+  if (!isNative) return;
+
+  setPlatform({
+    speech: nativeSpeech,
+    onData: (data) => {
+      syncReminders(data);
+      updateWidget(data);
+    },
+  });
+
+  listenForReminderActions().catch(() => {});
+
+  // Launched from share sheet / shortcut / widget / tile → open the right dialog.
+  try {
+    const pending = await FlowIntent.getPending();
+    const url = pending?.modal && launchUrlFor(pending);
+    if (url) window.history.replaceState(null, '', url);
+  } catch { /* plugin missing on this build */ }
+  // …and while already running.
+  FlowIntent.addListener('open', (detail) => {
+    if (detail?.modal) window.dispatchEvent(new CustomEvent('flow:open', { detail }));
+  }).catch(() => {});
+
+  // Android back button: close a modal first, otherwise background the app.
+  CapApp.addListener('backButton', () => {
+    if (!closeTopModal()) CapApp.minimizeApp();
+  });
+}

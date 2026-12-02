@@ -1,0 +1,83 @@
+apply plugin: 'com.android.application'
+
+// Release signing comes from keystore.properties (local) or env vars (CI):
+// FLOW_KEYSTORE_FILE, FLOW_KEYSTORE_PASSWORD, FLOW_KEY_ALIAS, FLOW_KEY_PASSWORD.
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file('keystore.properties')
+if (keystorePropsFile.exists()) keystorePropsFile.withInputStream { keystoreProps.load(it) }
+def signingValue = { String key, String envKey -> keystoreProps.getProperty(key) ?: System.getenv(envKey) }
+def releaseStoreFile = signingValue('storeFile', 'FLOW_KEYSTORE_FILE')
+
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
+android {
+    namespace = "com.flowcalendar.app"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.flowcalendar.app"
+        minSdkVersion rootProject.ext.minSdkVersion
+        // CI passes its run number so every master build installs over the previous one.
+        versionCode((System.getenv('FLOW_VERSION_CODE') ?: '1') as int)
+        versionName System.getenv('FLOW_VERSION_NAME') ?: "1.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    signingConfigs {
+        if (releaseStoreFile) {
+            release {
+                storeFile file(releaseStoreFile)
+                storePassword signingValue('storePassword', 'FLOW_KEYSTORE_PASSWORD')
+                keyAlias signingValue('keyAlias', 'FLOW_KEY_ALIAS')
+                keyPassword signingValue('keyPassword', 'FLOW_KEY_PASSWORD')
+            }
+        }
+    }
+    lint {
+        abortOnError = true
+        checkDependencies = false
+        // The SARIF writer crashes on some locations in current AGP; text/HTML/XML are enough.
+        sarifReport = false
+        // Version-bump nags are Dependabot's job, not a build failure.
+        disable += ['AndroidGradlePluginVersion', 'GradleDependency', 'NewerVersionAvailable']
+    }
+    buildTypes {
+        release {
+            if (releaseStoreFile) signingConfig signingConfigs.release
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    // Real org.json for JVM unit tests (android.jar's copy is a stub there).
+    testImplementation "org.json:json:20250517"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

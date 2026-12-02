@@ -1,0 +1,25 @@
+# Dependabot: weekly version updates (grouped) on top of GitHub's automatic
+# security updates. PRs that pass CI are merged by workflows/automerge.yml.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 10
+    groups:
+      capacitor:
+        patterns: ['@capacitor/*', '@capacitor-community/*']
+      npm-minor-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: gradle
+    directory: /android
+    schedule: { interval: weekly, day: monday }
+    groups:
+      android:
+        patterns: ['*']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    groups:
+      actions:
+        patterns: ['*']

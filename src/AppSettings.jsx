@@ -1,0 +1,91 @@
+import { useState } from 'react';
+import { getServerUrl } from '@flow/api.js';
+import { isNative } from './native.js';
+import { getReminderPrefs, setReminderPrefs, ensureReminderPermission, sendTestReminder, syncReminders } from './reminders.js';
+
+export function signOut() {
+  localStorage.removeItem('flow_token');
+  localStorage.removeItem('flow_snapshot');
+  localStorage.removeItem('flow_server_url');
+  window.location.replace('/');
+}
+
+function RemindersSection({ notify }) {
+  const [prefs, setPrefs] = useState(getReminderPrefs);
+
+  // The plugin can throw (e.g. notifications unavailable); treat that as blocked.
+  const permitted = () => ensureReminderPermission().catch(() => false);
+
+  const update = async (patch) => {
+    const next = { ...prefs, ...patch };
+    if (patch.enabled && !(await permitted())) {
+      notify('Notifications are blocked — allow them in Android settings');
+      return;
+    }
+    setPrefs(next);
+    setReminderPrefs(next);
+    // Re-plan reminders right away from the last data we loaded.
+    const snap = JSON.parse(localStorage.getItem('flow_snapshot') || 'null');
+    if (snap) syncReminders(snap);
+    notify(next.enabled ? 'Reminders updated' : 'Reminders off');
+  };
+
+  return (
+    <section>
+      <h2>🔔 Reminders</h2>
+      <p className="hint">A notification on this phone before each auto-scheduled block, so you know what to work on next.</p>
+      <label className="workday-toggle">
+        <input type="checkbox" checked={prefs.enabled} onChange={(e) => update({ enabled: e.target.checked })} />
+        Remind me before blocks
+      </label>
+      <label className="workday-toggle">
+        <input
+          type="checkbox"
+          checked={prefs.events}
+          disabled={!prefs.enabled}
+          onChange={(e) => update({ events: e.target.checked })}
+        />
+        Also before calendar events
+      </label>
+      <label>
+        Minutes before
+        <select value={prefs.minutes} disabled={!prefs.enabled} onChange={(e) => update({ minutes: Number(e.target.value) })}>
+          {[0, 1, 5, 10, 15, 30].map((m) => <option key={m} value={m}>{m === 0 ? 'At start' : `${m} min`}</option>)}
+        </select>
+      </label>
+      <div className="inline-row">
+        <button
+          type="button"
+          className="btn"
+          onClick={async () => {
+            if (!(await permitted())) return notify('Notifications are blocked — allow them in Android settings');
+            try {
+              await sendTestReminder();
+            } catch (e) {
+              notify(`Couldn't send a test notification: ${e.message}`);
+            }
+          }}
+        >
+          Send test notification
+        </button>
+      </div>
+    </section>
+  );
+}
+
+export default function AppSettings({ notify }) {
+  return (
+    <>
+      <section>
+        <h2>📡 Server</h2>
+        <p className="hint">
+          Connected to <b>{getServerUrl()}</b>
+        </p>
+        <div className="inline-row">
+          <button type="button" className="btn" onClick={signOut}>Switch server / sign out</button>
+        </div>
+      </section>
+      {isNative && <RemindersSection notify={notify} />}
+    </>
+  );
+}

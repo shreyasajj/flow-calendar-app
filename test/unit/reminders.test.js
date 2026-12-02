@@ -1,0 +1,55 @@
+import { describe, it, expect } from 'vitest';
+import { buildReminders, getReminderPrefs, setReminderPrefs } from '../../src/reminders.js';
+
+const H = 60 * 60 * 1000;
+const MIN = 60 * 1000;
+const NOW = Date.UTC(2030, 0, 7, 8);
+
+const data = {
+  tasks: [{ id: 'a', title: 'Deep work', status: 'todo' }],
+  schedule: { blocks: [
+    { task_id: 'a', start_ts: NOW + H, end_ts: NOW + 2 * H },
+    { task_id: 'a', start_ts: NOW + 3 * MIN, end_ts: NOW + 30 * MIN }, // too soon to remind
+    { task_id: 'a', start_ts: NOW + 72 * H, end_ts: NOW + 73 * H }, // beyond 48h
+  ] },
+  events: [{ id: 'e', title: 'Dentist', start_ts: NOW + 3 * H, end_ts: NOW + 4 * H, all_day: 0 }],
+};
+
+describe('buildReminders', () => {
+  it('schedules a reminder N minutes before each upcoming block and event', () => {
+    const out = buildReminders(data, { enabled: true, minutes: 10, events: true }, NOW);
+    expect(out.map((n) => [n.title, n.schedule.at.getTime()])).toEqual([
+      ['Up next: Deep work', NOW + H - 10 * MIN],
+      ['Dentist', NOW + 3 * H - 10 * MIN],
+    ]);
+  });
+
+  it('task reminders get Done/Snooze actions and carry the task id', () => {
+    const [taskN, eventN] = buildReminders(data, { enabled: true, minutes: 5, events: true }, NOW);
+    expect(taskN.actionTypeId).toBe('FLOW_BLOCK');
+    expect(taskN.extra).toMatchObject({ flow: true, kind: 'task', taskId: 'a' });
+    expect(eventN.actionTypeId).toBeUndefined();
+    expect(taskN.body).toMatch(/60 min focus block/);
+  });
+
+  it('can skip events', () => {
+    const out = buildReminders(data, { enabled: true, minutes: 5, events: false }, NOW);
+    expect(out.map((n) => n.title)).toEqual(['Up next: Deep work']);
+  });
+
+  it('ids are stable across rebuilds so re-scheduling replaces, not duplicates', () => {
+    const a = buildReminders(data, { enabled: true, minutes: 5, events: true }, NOW).map((n) => n.id);
+    const b = buildReminders(data, { enabled: true, minutes: 5, events: true }, NOW + MIN).map((n) => n.id);
+    expect(a).toEqual(b);
+  });
+});
+
+describe('reminder prefs', () => {
+  it('defaults, persists and survives corrupt storage', () => {
+    expect(getReminderPrefs()).toEqual({ enabled: true, minutes: 5, events: true });
+    setReminderPrefs({ enabled: false, minutes: 15, events: false });
+    expect(getReminderPrefs()).toEqual({ enabled: false, minutes: 15, events: false });
+    localStorage.setItem('flow_reminders', '{not json');
+    expect(getReminderPrefs().minutes).toBe(5);
+  });
+});

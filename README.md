@@ -1,7 +1,7 @@
 # ◆ Flow — app (PWA + Android)
 
 The Flow Calendar client app. It connects to your self-hosted
-[`flow_calendar_server`](../flow_calendar_server) and runs as:
+**[Flow server](https://github.com/shreyasajj/flow-calander)** and runs as:
 
 - **an Android app** (Capacitor), and
 - **an installable PWA / website** you can host anywhere (static files only).
@@ -12,6 +12,33 @@ The server still serves its own built-in web UI. This app reuses that same UI co
 On first launch you enter your server's address (e.g. `https://flow.example.com`,
 `http://192.168.1.20:3000`, or a Tailscale name). The app checks it's a Flow server,
 then signs in with the server's `APP_PASSWORD` if it has one.
+
+## Install
+
+You need a running Flow server first. The quickest way is Docker: see
+[Install the server](https://github.com/shreyasajj/flow-calander#install-the-server-docker)
+(prebuilt images are on the [server releases page](https://github.com/shreyasajj/flow-calander/releases/latest)).
+
+### Android
+
+1. On your phone, download **[flow-android.apk](https://github.com/shreyasajj/flow-calendar-app/releases/latest/download/flow-android.apk)**
+   from the [latest release](https://github.com/shreyasajj/flow-calendar-app/releases/latest).
+2. Open the downloaded file. If Android asks, allow your browser or Files app to
+   **install unknown apps**, then tap **Install**.
+3. Open **Flow** and enter your server's address (for example `https://flow.example.com`,
+   `http://192.168.1.20:3000` or a Tailscale name), then the server's password if it has one.
+
+To update, install the newer APK over the old one. Builds are only signed with a stable
+key when the release-signing secrets are set (see [CI/CD](#cicd)); otherwise Android may
+refuse the update, so uninstall the old app first. Your tasks live on the server, so
+nothing is lost.
+
+### PWA (browser / iPhone)
+
+The server's own web UI is already an installable PWA: open your server's address in the
+browser and choose *Add to Home Screen*. To host this app's PWA on its own domain instead,
+unzip `flow-pwa.zip` from the [latest release](https://github.com/shreyasajj/flow-calendar-app/releases/latest)
+onto any static HTTPS host and see [Server setup](#server-setup).
 
 ## What the app adds
 
@@ -47,8 +74,15 @@ flow_calendar_app/
 └── vite.config.js        # alias @flow → ../flow_calendar_server/web/src
 ```
 
-The build expects `flow_calendar_server` checked out **next to** this folder. If it's
-somewhere else, set `FLOW_SERVER_DIR=/path/to/flow_calendar_server`.
+The build expects the [server repo](https://github.com/shreyasajj/flow-calander) checked out
+**next to** this folder as `flow_calendar_server`:
+
+```bash
+git clone https://github.com/shreyasajj/flow-calander.git flow_calendar_server
+git clone https://github.com/shreyasajj/flow-calendar-app.git flow_calendar_app
+```
+
+If it's somewhere else, set `FLOW_SERVER_DIR=/path/to/flow_calendar_server`.
 
 ## Server setup
 
@@ -113,21 +147,26 @@ from the internet, use HTTPS.
 
 ## Tests
 
-| Command | What it runs |
-|---|---|
-| `npm test` | Vitest unit tests (reminders, widget data, URL handling) and component tests (connect screen, settings) |
-| `npx playwright test` | **End-to-end against real services.** Starts a real `flow_calendar_server` with a fresh database, serves the built PWA on another origin (so CORS is real), and drives Chromium in desktop and Pixel-7 layouts: connect, sign in, create and complete tasks, share target, offline mode, switching servers |
-| `cd android && ./gradlew testDebugUnitTest lintDebug` | JVM unit tests for the widget, plus Android lint |
-| `cd android && ./gradlew connectedDebugAndroidTest` | Instrumented tests on a connected phone or emulator (real Intents and URIs) |
+| Command | Kind | What it runs |
+|---|---|---|
+| `npm run lint` | Lint | ESLint (recommended rules + React's rules of hooks) on the app's code and tests |
+| `npm test` | Unit + component: **happy and unhappy paths** | Reminder scheduling and its Android plugin calls (permission denied, plugin errors, "Mark done" while offline), widget data, URL handling, the connect screen (timeouts, server errors, not-a-Flow-server), and the settings screen in the browser and on Android |
+| `npx playwright test` | End-to-end integration: **happy paths only** | A real `flow_calendar_server` with a fresh database, the built PWA served from another origin (so CORS is real), and Chromium in desktop and Pixel 7 layouts: connect, sign in, create and complete tasks, share target, switch servers |
+| `cd android && ./gradlew testDebugUnitTest lintDebug` | Unit | JVM tests for the widget, plus Android lint |
+| `cd android && ./gradlew connectedDebugAndroidTest` | Instrumented | Tests on a connected phone or emulator (real Intents and URIs) |
+
+Failure handling (wrong password, offline, unreachable or wrong servers) is tested at the component level, where each failure can be forced on demand. End-to-end tests cover the flows users take when everything is working. The shared UI's own component tests live in the server repo's [`web/test`](https://github.com/shreyasajj/flow-calander/tree/master/web/test).
+
+Every PR gets a **CI report comment**, updated on each push, with every check, lint results, test counts per suite, and coverage per suite and overall (across all of the app's source files, with a per-file breakdown).
 
 ## CI/CD
 
 - **CI on every PR** (all required for `master`):
-  - `test`, `e2e` and `android` (lint, JVM tests, APK build)
+  - `lint` (ESLint), `test`, `e2e` and `android` (Android lint, JVM tests, APK build)
   - `audit` (npm audit) and `dependency-review`
   - `codeql` for JavaScript, Java/Kotlin and workflow files; fails on open high or critical alerts
 - CI checks out `flow_calendar_server` next to the app. A nightly CI run catches breakage caused by server-side UI changes.
-- **Build on every merge to `master`:** a GitHub Release `v1.0.N` with the APK and a zip of the PWA. The APK is release-signed if the `FLOW_KEYSTORE_BASE64`, `FLOW_KEYSTORE_PASSWORD`, `FLOW_KEY_ALIAS` and `FLOW_KEY_PASSWORD` secrets are set, and debug-signed otherwise.
+- **Build on every merge to `master`:** a [GitHub Release](https://github.com/shreyasajj/flow-calendar-app/releases) `v1.0.N` with the APK (`flow-android.apk`), a zip of the PWA (`flow-pwa.zip`) and install steps. The APK is release-signed if the `FLOW_KEYSTORE_BASE64`, `FLOW_KEYSTORE_PASSWORD`, `FLOW_KEY_ALIAS` and `FLOW_KEY_PASSWORD` secrets are set, and debug-signed otherwise.
 - **Emulator tests** (`android-device.yml`) run the instrumented tests on an Android emulator. This isn't a required check because emulators are slow to start.
 - **Dependabot** (npm, Gradle, Actions): PRs that pass CI are merged automatically, followed by a build. **Auto-fix** runs nightly: it opens `npm audit fix` PRs, and fixes CodeQL alerts with Claude when the `ANTHROPIC_API_KEY` secret is set.
 

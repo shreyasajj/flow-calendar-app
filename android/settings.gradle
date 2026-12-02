@@ -1,0 +1,9 @@
+plugins {
+    // Capacitor plugins compile with a Java 21 toolchain; this lets Gradle
+    // fetch one automatically if the machine only has a newer JDK.
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+include ':app'
+
+apply from: 'capacitor.settings.gradle'

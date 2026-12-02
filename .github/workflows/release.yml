@@ -1,0 +1,94 @@
+name: Build
+
+# Every change that lands on master produces a build: a GitHub release with the
+# Android APK (flow-android.apk) and the PWA as a zip (flow-pwa.zip). The file
+# names never change, so .../releases/latest/download/flow-android.apk always
+# points at the newest build. If release-signing secrets are configured
+# (FLOW_KEYSTORE_BASE64, FLOW_KEYSTORE_PASSWORD, FLOW_KEY_ALIAS, FLOW_KEY_PASSWORD)
+# the APK is release-signed; otherwise it's debug-signed (installs fine for testing).
+on:
+  push:
+    branches: [master]
+  workflow_dispatch: # also triggered by automerge.yml after a bot merge
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-master
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      FLOW_VERSION_CODE: ${{ github.run_number }}
+      FLOW_VERSION_NAME: 1.0.${{ github.run_number }}
+      HAS_KEYSTORE: ${{ secrets.FLOW_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: flow_calendar_app, ref: master }
+      - uses: actions/checkout@v7
+        with: { repository: shreyasajj/flow-calander, ref: master, path: flow_calendar_server }
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: flow_calendar_app/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build PWA
+        working-directory: flow_calendar_app
+        run: |
+          npm ci
+          npm run build
+          (cd dist && zip -qr ../flow-pwa.zip .)
+          npx cap sync android
+      - name: Build APK
+        working-directory: flow_calendar_app/android
+        env:
+          FLOW_KEYSTORE_PASSWORD: ${{ secrets.FLOW_KEYSTORE_PASSWORD }}
+          FLOW_KEY_ALIAS: ${{ secrets.FLOW_KEY_ALIAS }}
+          FLOW_KEY_PASSWORD: ${{ secrets.FLOW_KEY_PASSWORD }}
+          KEYSTORE_B64: ${{ secrets.FLOW_KEYSTORE_BASE64 }}
+        run: |
+          if [ "$HAS_KEYSTORE" = "true" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export FLOW_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+            ./gradlew assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk ../flow-android.apk
+            echo "SIGNING=release" >> "$GITHUB_ENV"
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../flow-android.apk
+            echo "SIGNING=debug" >> "$GITHUB_ENV"
+          fi
+      - name: Publish release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: v${{ env.FLOW_VERSION_NAME }}
+          name: Flow ${{ env.FLOW_VERSION_NAME }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          body: |
+            ## Install on Android
+
+            1. On your phone, download **[flow-android.apk](https://github.com/${{ github.repository }}/releases/download/v${{ env.FLOW_VERSION_NAME }}/flow-android.apk)** (also in the assets below).
+            2. Open it. If Android asks, allow your browser or Files app to **install unknown apps**, then tap **Install**.
+            3. Open **Flow** and enter your server's address, e.g. `https://flow.example.com` or `http://192.168.1.20:3000`.
+
+            No server yet? Set one up with Docker: see the [Flow server releases](https://github.com/${{ github.repository_owner }}/flow-calander/releases/latest).
+
+            **Updating:** install the newer APK over the old one.${{ env.SIGNING == 'debug' && ' This build is debug-signed, which changes from build to build, so Android may refuse the update; uninstall the old app first, then reconnect to your server (your data is on the server).' || '' }}
+
+            ## Host the PWA yourself (optional)
+
+            Unzip `flow-pwa.zip` onto any static web host with HTTPS, and add that site's address to the server's `CORS_ORIGINS`. The server's built-in web UI already works as a PWA, so most people don't need this.
+
+            Built from ${{ github.sha }} · signing: ${{ env.SIGNING }}.
+          files: |
+            flow_calendar_app/flow-android.apk
+            flow_calendar_app/flow-pwa.zip

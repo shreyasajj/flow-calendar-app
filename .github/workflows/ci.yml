@@ -1,0 +1,276 @@
+name: CI
+
+# Required checks for master (branch protection): lint, test, e2e, android, audit,
+# dependency-review, codeql (javascript-typescript), codeql (java-kotlin), codeql (actions).
+#
+# The app shares its UI with flow_calendar_server, so every job checks both
+# repos out side by side, the same layout as on a dev machine.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '7 6 * * *' # nightly: catches breaking changes from the server repo and new advisories
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SERVER_REPO: shreyasajj/flow-calander
+  SERVER_REF: master
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: ESLint
+        run: |
+          mkdir -p reports/lint
+          npx eslint . -f json -o reports/lint/app.json || npm run lint # print the problems readably, and fail
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: { name: report-lint, path: reports/, retention-days: 7 }
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    env:
+      REPORTS: ${{ github.workspace }}/reports
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: flow_calendar_app }
+      - uses: actions/checkout@v7
+        with: { repository: '${{ env.SERVER_REPO }}', ref: '${{ env.SERVER_REF }}', path: flow_calendar_server }
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: flow_calendar_app/package-lock.json
+      - run: npm ci
+        working-directory: flow_calendar_app
+      - name: Unit tests (happy + unhappy paths)
+        run: npx vitest run test/unit --coverage --coverage.reportsDirectory="$REPORTS/coverage/app-unit" --reporter=default --reporter=junit --outputFile.junit="$REPORTS/tests/app-unit.xml"
+        working-directory: flow_calendar_app
+      - name: Component tests (happy + unhappy paths)
+        if: ${{ !cancelled() }}
+        run: npx vitest run test/components --coverage --coverage.reportsDirectory="$REPORTS/coverage/app-component" --reporter=default --reporter=junit --outputFile.junit="$REPORTS/tests/app-component.xml"
+        working-directory: flow_calendar_app
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: { name: report-test, path: reports/, retention-days: 7 }
+      - name: Build PWA
+        run: npm run build
+        working-directory: flow_calendar_app
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    env:
+      REPORTS: ${{ github.workspace }}/reports
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: flow_calendar_app }
+      - uses: actions/checkout@v7
+        with: { repository: '${{ env.SERVER_REPO }}', ref: '${{ env.SERVER_REF }}', path: flow_calendar_server }
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            flow_calendar_app/package-lock.json
+            flow_calendar_server/server/package-lock.json
+      - run: npm ci
+        working-directory: flow_calendar_app
+      - name: Install the real Flow server
+        run: npm ci --prefix flow_calendar_server/server
+      - run: npx playwright install --with-deps chromium
+        working-directory: flow_calendar_app
+      - name: End-to-end (real browser → real PWA → real server, cross-origin)
+        run: npx playwright test
+        working-directory: flow_calendar_app
+        env:
+          CI: 'true'
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: { name: report-e2e, path: reports/, retention-days: 7 }
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            flow_calendar_app/playwright-report
+            flow_calendar_app/test-results
+          retention-days: 14
+
+  android:
+    name: android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { path: flow_calendar_app }
+      - uses: actions/checkout@v7
+        with: { repository: '${{ env.SERVER_REPO }}', ref: '${{ env.SERVER_REF }}', path: flow_calendar_server }
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: flow_calendar_app/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - run: npm ci
+        working-directory: flow_calendar_app
+      - name: Build web + sync into Android
+        run: npm run build && npx cap sync android
+        working-directory: flow_calendar_app
+      - name: Lint, JVM unit tests, debug APK
+        run: ./gradlew lintDebug testDebugUnitTest assembleDebug assembleDebugAndroidTest --stacktrace
+        working-directory: flow_calendar_app/android
+      - name: Collect results for the PR report
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p reports/tests/android reports/lint
+          cp flow_calendar_app/android/app/build/test-results/testDebugUnitTest/*.xml reports/tests/android/ || true
+          cp flow_calendar_app/android/app/build/reports/lint-results-debug.xml reports/lint/android.xml || true
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with: { name: report-android, path: reports/, retention-days: 7 }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flow-debug-apk
+          path: flow_calendar_app/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android-reports
+          path: |
+            flow_calendar_app/android/app/build/reports
+            flow_calendar_app/android/app/build/test-results
+          retention-days: 14
+
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: npm audit (all deps)
+        run: npm audit --audit-level=moderate
+
+  dependency-review:
+    name: dependency-review
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Review new dependencies for vulnerabilities and licenses
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: moderate
+          comment-summary-in-pr: on-failure
+      - if: github.event_name != 'pull_request'
+        run: echo "Dependency review only applies to pull requests."
+
+  codeql:
+    name: codeql (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, java-kotlin, actions]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
+      - name: Fail on open high/critical CodeQL alerts for this ref
+        env:
+          CATEGORY: /language:${{ matrix.language }}
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.ref }}
+        run: |
+          for i in $(seq 1 30); do
+            status=$(gh api "repos/${{ github.repository }}/code-scanning/analyses?ref=$REF&per_page=1" --jq '.[0].created_at' 2>/dev/null || true)
+            [ -n "$status" ] && break; sleep 5
+          done
+          count=$(gh api "repos/${{ github.repository }}/code-scanning/alerts?ref=$REF&state=open&per_page=100" \
+            --jq '[.[] | select(.tool.name=="CodeQL" and .most_recent_instance.category==$ENV.CATEGORY) | select(.rule.security_severity_level=="high" or .rule.security_severity_level=="critical" or .rule.severity=="error")] | length')
+          echo "Open high/critical CodeQL alerts on $REF: $count"
+          if [ "$count" != "0" ]; then
+            gh api "repos/${{ github.repository }}/code-scanning/alerts?ref=$REF&state=open&per_page=100" \
+              --jq '.[] | select(.tool.name=="CodeQL" and .most_recent_instance.category==$ENV.CATEGORY) | "- \(.rule.id) (\(.rule.security_severity_level // .rule.severity)) \(.most_recent_instance.location.path):\(.most_recent_instance.location.start_line)"'
+            exit 1
+          fi
+
+  # One comment on the PR (kept up to date) with lint, tests and coverage at a
+  # glance; the same table is on the run's summary page. Not a required check.
+  report:
+    name: report
+    if: ${{ !cancelled() }}
+    needs: [lint, test, e2e, android, audit, dependency-review, codeql]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: report-*
+          path: reports
+          merge-multiple: true
+      - name: Build the report
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          node .github/scripts/ci-report.mjs .github/ci-report.json reports > report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Post or update the PR comment
+        if: github.event_name == 'pull_request'
+        # Dependabot and fork PRs get a read-only token; the summary page still has the report.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          id=$(gh api "repos/$REPO/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- ci-report -->"))) | .id' | head -n1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@report.md > /dev/null
+          else
+            gh api "repos/$REPO/issues/$PR/comments" -F body=@report.md > /dev/null
+          fi
