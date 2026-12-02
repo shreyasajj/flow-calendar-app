@@ -60,6 +60,13 @@ describe('<AppSettings> reminders on Android — happy paths', () => {
     expect(snapshot.schedule.blocks[0].start_ts - n.schedule.at.getTime()).toBe(15 * 60 * 1000);
   });
 
+  it('turning off event reminders saves it', async () => {
+    const { notify } = setup();
+    await userEvent.click(screen.getByLabelText('Also before calendar events'));
+    expect(getReminderPrefs().events).toBe(false);
+    expect(notify).toHaveBeenCalledWith('Reminders updated');
+  });
+
   it('turning reminders off disables the other options', async () => {
     const { notify } = setup();
     await userEvent.click(screen.getByLabelText('Remind me before blocks'));

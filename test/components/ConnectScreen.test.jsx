@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ConnectScreen, { normalize } from '../../src/ConnectScreen.jsx';
 
@@ -124,5 +124,69 @@ describe('<ConnectScreen> unhappy paths', () => {
     await screen.findByText(/Could not connect/);
     expect(localStorage.getItem('flow_server_url')).toBe('https://flow.example.com');
     expect(localStorage.getItem('flow_token')).toBe('tok');
+  });
+});
+
+describe('<ConnectScreen> edge cases', () => {
+  beforeEach(() => {
+    vi.stubGlobal('location', { ...window.location, reload: vi.fn(), origin: 'http://localhost:5174' });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  const type = async (value, user = userEvent) => {
+    const input = screen.getByPlaceholderText('https://flow.example.com');
+    await user.clear(input);
+    await user.type(input, value);
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+  };
+
+  it('in development the address starts as this page; in a release it starts empty', () => {
+    const { unmount } = render(<ConnectScreen />);
+    expect(screen.getByPlaceholderText('https://flow.example.com')).toHaveValue('http://localhost:5174');
+    unmount();
+    vi.stubEnv('DEV', false);
+    render(<ConnectScreen />);
+    expect(screen.getByPlaceholderText('https://flow.example.com')).toHaveValue('');
+  });
+
+  it('an address of only slashes does nothing', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ConnectScreen />);
+    await type('//');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(document.querySelector('.error')).toBeNull();
+  });
+
+  it('a health check that is not JSON is not a Flow server', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>Welcome to nginx</html>', { status: 200 })));
+    render(<ConnectScreen />);
+    await type('nginx.example');
+    expect(await screen.findByText('That address answered, but it is not a Flow Calendar server.')).toBeInTheDocument();
+  });
+
+  it('an older server whose sign-in check is not JSON is reported with its status', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).endsWith('/api/health')
+      ? new Response('Not found', { status: 404 })
+      : new Response('<html>login</html>', { status: 200 }))));
+    render(<ConnectScreen />);
+    await type('old.example');
+    expect(await screen.findByText('Server responded with 404.')).toBeInTheDocument();
+  });
+
+  it('a server that never answers times out after 8 seconds', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    vi.stubGlobal('fetch', vi.fn((url, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+    })));
+    render(<ConnectScreen />);
+    await type('silent.example', user);
+    expect(screen.getByRole('button', { name: 'Connecting…' })).toBeDisabled();
+    await act(() => vi.advanceTimersByTimeAsync(8000));
+    expect(await screen.findByText(/Timed out — is the server running/)).toBeInTheDocument();
   });
 });
