@@ -1,6 +1,7 @@
 {
   "title": "CI",
   "stripPrefixes": ["flow_calendar_app/"],
+  "jacocoSourceRoot": "flow_calendar_app/android/app/src/main/java",
   "checks": [
     { "job": "lint", "label": "Lint (ESLint)" },
     { "job": "test", "label": "Unit + component tests, PWA build" },
@@ -16,12 +17,14 @@
   ],
   "suites": [
     { "label": "Unit — app", "note": "reminders, widget data, URL handling, Android plugin glue · happy + unhappy paths", "junit": "tests/app.xml", "filter": "test/unit/" },
-    { "label": "Unit — Android (JVM)", "note": "home-screen widget", "junit": "tests/android/" },
+    { "label": "Unit — Android (JVM)", "note": "Robolectric: share sheet and shortcuts, widget, quick-settings tile · happy + unhappy paths", "junit": "tests/android/", "coverage": "android" },
     { "label": "Component — app", "note": "connect screen, settings (browser + Android) · happy + unhappy paths", "junit": "tests/app.xml", "filter": "test/components/" },
     { "label": "Integration — end-to-end", "note": "real Flow server, built PWA, Chromium desktop + Pixel 7 · happy paths", "junit": "tests/e2e.xml" }
   ],
   "coverage": [
-    { "label": "Overall (app code, unit + component, one run)", "bold": true, "details": true, "from": ["app"] }
+    { "label": "App JavaScript (unit + component, one run)", "from": ["app"] },
+    { "label": "Android Java (JVM tests)", "from": ["android"] },
+    { "label": "Overall", "bold": true, "details": true, "from": ["app", "android"] }
   ],
-  "coverageNote": "Coverage is measured for the app's own JavaScript (src/) by one Vitest run of the unit and component tests. End-to-end tests aren't measured: Chromium drops coverage of a page once the test navigates away, and the production bundle's code shape doesn't line up with the test build's. The shared UI's coverage is reported on the server repo's PRs."
+  "coverageNote": "Coverage is measured for the app's own JavaScript (src/), by one Vitest run of the unit and component tests, and its Android Java, by the Robolectric JVM tests (JaCoCo). End-to-end tests aren't measured: Chromium drops coverage of a page once the test navigates away, and the production bundle's code shape doesn't line up with the test build's. The shared UI's coverage is reported on the server repo's PRs."
 }

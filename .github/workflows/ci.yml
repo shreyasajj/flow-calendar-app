@@ -137,14 +137,15 @@ jobs:
       - name: Build web + sync into Android
         run: npm run build && npx cap sync android
         working-directory: flow_calendar_app
-      - name: Lint, JVM unit tests, debug APK
-        run: ./gradlew lintDebug testDebugUnitTest assembleDebug assembleDebugAndroidTest --stacktrace
+      - name: Lint, JVM unit tests (Robolectric) with coverage, debug APK
+        run: ./gradlew lintDebug testDebugUnitTest jacocoTestReport assembleDebug assembleDebugAndroidTest --stacktrace
         working-directory: flow_calendar_app/android
       - name: Collect results for the PR report
         if: ${{ !cancelled() }}
         run: |
-          mkdir -p reports/tests/android reports/lint
+          mkdir -p reports/tests/android reports/lint reports/coverage/android
           cp flow_calendar_app/android/app/build/test-results/testDebugUnitTest/*.xml reports/tests/android/ || true
+          cp flow_calendar_app/android/app/build/reports/jacoco/jacocoTestReport/jacocoTestReport.xml reports/coverage/android/jacoco.xml || true
           cp flow_calendar_app/android/app/build/reports/lint-results-debug.xml reports/lint/android.xml || true
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

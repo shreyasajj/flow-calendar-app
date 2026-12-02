@@ -1,4 +1,5 @@
 apply plugin: 'com.android.application'
+apply plugin: 'jacoco'
 
 // Release signing comes from keystore.properties (local) or env vars (CI):
 // FLOW_KEYSTORE_FILE, FLOW_KEYSTORE_PASSWORD, FLOW_KEY_ALIAS, FLOW_KEY_PASSWORD.
@@ -41,6 +42,19 @@ android {
             }
         }
     }
+    testOptions {
+        unitTests {
+            // Robolectric renders the real layouts (widget rows, etc.).
+            includeAndroidResources = true
+            all {
+                // Robolectric loads classes in its own class loader; let JaCoCo see them.
+                jacoco {
+                    includeNoLocationClasses = true
+                    excludes = ['jdk.internal.*']
+                }
+            }
+        }
+    }
     lint {
         abortOnError = true
         checkDependencies = false
@@ -67,11 +81,29 @@ dependencies {
     testImplementation "junit:junit:$junitVersion"
     // Real org.json for JVM unit tests (android.jar's copy is a stub there).
     testImplementation "org.json:json:20250517"
+    testImplementation "org.robolectric:robolectric:4.18.1"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
 }
 
 apply from: 'capacitor.build.gradle'
+
+jacoco { toolVersion = "0.8.16" }
+
+// JVM unit test coverage of the app's own Java, as XML for the PR report:
+// ./gradlew testDebugUnitTest jacocoTestReport → build/reports/jacoco/jacocoTestReport/jacocoTestReport.xml
+tasks.register('jacocoTestReport', JacocoReport) {
+    dependsOn 'testDebugUnitTest'
+    reports {
+        xml.required = true
+        html.required = true
+    }
+    sourceDirectories.from = files('src/main/java')
+    classDirectories.from = fileTree(
+        dir: layout.buildDirectory.dir('intermediates/javac/debug/compileDebugJavaWithJavac/classes'),
+        excludes: ['**/R.class', '**/R$*.class', '**/BuildConfig.*', '**/Manifest*.*'])
+    executionData.from = layout.buildDirectory.file('jacoco/testDebugUnitTest.exec')
+}
 
 try {
     def servicesJSON = file('google-services.json')
