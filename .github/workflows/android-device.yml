@@ -24,7 +24,7 @@ jobs:
         with: { repository: shreyasajj/flow-calander, ref: master, path: flow_calendar_server }
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: flow_calendar_app/package-lock.json
       - uses: actions/setup-java@v6

@@ -28,7 +28,7 @@ jobs:
       - run: echo ".flow-server/" >> .git/info/exclude
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
       - run: npm ci
       - name: Fix the alerts with Claude
         uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292

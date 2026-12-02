@@ -35,7 +35,7 @@ jobs:
         with: { repository: '${{ env.SERVER_REPO }}', ref: '${{ env.SERVER_REF }}', path: flow_calendar_server }
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: flow_calendar_app/package-lock.json
       - run: npm ci
@@ -57,7 +57,7 @@ jobs:
         with: { repository: '${{ env.SERVER_REPO }}', ref: '${{ env.SERVER_REF }}', path: flow_calendar_server }
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: |
             flow_calendar_app/package-lock.json
@@ -92,7 +92,7 @@ jobs:
         with: { repository: '${{ env.SERVER_REPO }}', ref: '${{ env.SERVER_REF }}', path: flow_calendar_server }
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: flow_calendar_app/package-lock.json
       - uses: actions/setup-java@v6
@@ -129,7 +129,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
       - name: npm audit (all deps)
         run: npm audit --audit-level=moderate
 
@@ -173,6 +173,7 @@ jobs:
           category: /language:${{ matrix.language }}
       - name: Fail on open high/critical CodeQL alerts for this ref
         env:
+          CATEGORY: /language:${{ matrix.language }}
           GH_TOKEN: ${{ github.token }}
           REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.ref }}
         run: |
@@ -181,10 +182,10 @@ jobs:
             [ -n "$status" ] && break; sleep 5
           done
           count=$(gh api "repos/${{ github.repository }}/code-scanning/alerts?ref=$REF&state=open&per_page=100" \
-            --jq '[.[] | select(.tool.name=="CodeQL") | select(.rule.security_severity_level=="high" or .rule.security_severity_level=="critical" or .rule.severity=="error")] | length')
+            --jq '[.[] | select(.tool.name=="CodeQL" and .most_recent_instance.category==$ENV.CATEGORY) | select(.rule.security_severity_level=="high" or .rule.security_severity_level=="critical" or .rule.severity=="error")] | length')
           echo "Open high/critical CodeQL alerts on $REF: $count"
           if [ "$count" != "0" ]; then
             gh api "repos/${{ github.repository }}/code-scanning/alerts?ref=$REF&state=open&per_page=100" \
-              --jq '.[] | select(.tool.name=="CodeQL") | "- \(.rule.id) (\(.rule.security_severity_level // .rule.severity)) \(.most_recent_instance.location.path):\(.most_recent_instance.location.start_line)"'
+              --jq '.[] | select(.tool.name=="CodeQL" and .most_recent_instance.category==$ENV.CATEGORY) | "- \(.rule.id) (\(.rule.security_severity_level // .rule.severity)) \(.most_recent_instance.location.path):\(.most_recent_instance.location.start_line)"'
             exit 1
           fi
