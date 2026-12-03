@@ -2,7 +2,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, act } from '@testing-library/react';
 
-const state = vi.hoisted(() => ({ native: false }));
+const state = vi.hoisted(() => ({ native: false, startUpdateChecks: null }));
+vi.mock('../../src/updates.js', () => ({ startUpdateChecks: (...a) => state.startUpdateChecks(...a) }));
 vi.mock('../../src/native.js', () => ({
   get isNative() { return state.native; },
   setupNative: () => Promise.resolve(),
@@ -28,6 +29,8 @@ const withServiceWorker = (register) =>
   Object.defineProperty(navigator, 'serviceWorker', { value: { register }, configurable: true });
 
 beforeEach(() => {
+  state.startUpdateChecks = vi.fn();
+  document.getElementById('update-root')?.remove();
   // A password-protected server: enough to see that Flow itself rendered.
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ required: true }), { status: 200 })));
 });
@@ -49,6 +52,22 @@ describe('main.jsx', () => {
     await boot();
     expect(await screen.findByText('This instance is password protected.')).toBeInTheDocument();
     expect(fetch.mock.calls[0][0]).toBe('https://flow.example.com/api/auth');
+  });
+
+  it('on Android, it keeps itself up to date: update checks run and the update dialog is mounted', async () => {
+    await boot({ native: true });
+    expect(state.startUpdateChecks).toHaveBeenCalledOnce();
+    expect(document.getElementById('update-root')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new CustomEvent('flow:update', { detail: { update: { build: 9, name: 'Flow 1.0.9' }, reason: 'manual' } }));
+    });
+    expect(screen.getByRole('dialog', { name: 'Update available' })).toBeInTheDocument();
+  });
+
+  it('in the browser there are no update checks', async () => {
+    await boot();
+    expect(state.startUpdateChecks).not.toHaveBeenCalled();
+    expect(document.getElementById('update-root')).toBeNull();
   });
 
   it('plugs the app settings and sign-out into the shared UI', async () => {

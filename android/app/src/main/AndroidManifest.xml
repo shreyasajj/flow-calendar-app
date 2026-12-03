@@ -12,6 +12,10 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Self-update from GitHub releases: install a newer, same-key-signed APK,
+         without a prompt on Android 12+ once Flow installed itself -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <application android:networkSecurityConfig="@xml/network_security_config"
         android:allowBackup="false"
@@ -66,6 +70,9 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <!-- Results of a self-update install -->
+        <receiver android:name=".UpdateReceiver" android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
