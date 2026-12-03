@@ -174,11 +174,14 @@ from the internet, use HTTPS.
 
 Failure handling (wrong password, offline, unreachable or wrong servers) is tested at the component level, where each failure can be forced on demand. End-to-end tests cover the flows users take when everything is working. The shared UI's own component tests live in the server repo's [`web/test`](https://github.com/shreyasajj/flow-calander/tree/master/web/test).
 
-Every PR gets a **CI report comment**, updated on each push, with every check, lint results, test counts per suite, and coverage per suite and overall (across all of the app's source files, with a per-file breakdown).
+Every PR gets a **CI report comment**, updated on each push, with every check, lint results, test counts per suite, and coverage of the files each unit suite owns and overall (across all of the app's source files, with a per-file breakdown).
 
-**Coverage.** CI requires 100% line, statement, function and branch coverage of the app's own code, and the report fails the PR below that. Code that no test can reach is deleted rather than excluded.
+**Coverage.** CI requires 100% line, statement, function and branch coverage of the app's own code, and the report fails the PR below that. Code that no test can reach is deleted rather than excluded. There are two gates:
 
-- **JavaScript (`src/`):** `npx vitest run --coverage` measures the unit and component tests in one run.
+- **Unit tests own the pure-logic files** listed as `scope` in `.github/ci-report.json` (`native.js`, `oidc.js`, `reminders.js`, `upcoming.js`, and all of the Android Java for the JVM tests) and must cover them 100% by themselves. A new pure module goes on that list.
+- **All suites together** must cover every source file 100%. The report's Tests table shows, for the other suites, how much code each reaches on its own; a partial number there is expected.
+
+- **JavaScript (`src/`):** `npx vitest run --coverage` measures the unit and component tests in one run; `npx vitest run test/unit --coverage` measures the unit tests alone.
 - **Android Java:** `cd android && ./gradlew testDebugUnitTest jacocoTestReport` writes `app/build/reports/jacoco/jacocoTestReport/`.
 - **End-to-end tests aren't measured.** Chromium drops a page's coverage once the test navigates away, and the production bundle doesn't line up with the test build. Code they reach still needs a unit or component test.
 

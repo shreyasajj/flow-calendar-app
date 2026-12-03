@@ -67,6 +67,12 @@ jobs:
       - name: Unit + component tests (happy + unhappy paths)
         run: npx vitest run --coverage --coverage.reportsDirectory="$REPORTS/coverage/app" --reporter=default --reporter=junit --outputFile.junit="$REPORTS/tests/app.xml"
         working-directory: flow_calendar_app
+      # Unit tests alone, for the coverage gate on the files they own (`scope` in
+      # .github/ci-report.json). Test counts come from the combined run above.
+      - name: Unit tests (coverage of the files they own)
+        if: ${{ !cancelled() }}
+        run: npx vitest run test/unit --coverage --coverage.reporter=json --coverage.reportsDirectory="$REPORTS/coverage/app-unit"
+        working-directory: flow_calendar_app
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with: { name: report-test, path: reports/, retention-days: 7 }

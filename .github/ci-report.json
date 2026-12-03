@@ -16,8 +16,8 @@
     { "label": "Android lint", "androidLint": "lint/android.xml" }
   ],
   "suites": [
-    { "label": "Unit — app", "note": "reminders, widget data, URL handling, Android plugin glue · happy + unhappy paths", "junit": "tests/app.xml", "filter": "test/unit/" },
-    { "label": "Unit — Android (JVM)", "note": "Robolectric: share sheet and shortcuts, widget, quick-settings tile · happy + unhappy paths", "junit": "tests/android/", "coverage": "android" },
+    { "label": "Unit — app", "note": "owns reminders, widget data, sign-in URL handling and the Android plugin glue · happy + unhappy paths", "junit": "tests/app.xml", "filter": "test/unit/", "coverage": "app-unit", "scope": ["src/native.js", "src/oidc.js", "src/reminders.js", "src/upcoming.js"], "thresholds": { "lines": 100, "statements": 100, "functions": 100, "branches": 100 } },
+    { "label": "Unit — Android (JVM)", "note": "Robolectric: share sheet and shortcuts, widget, quick-settings tile · happy + unhappy paths", "junit": "tests/android/", "coverage": "android", "scope": ["android/"], "thresholds": { "lines": 100, "statements": 100, "functions": 100, "branches": 100 } },
     { "label": "Component — app", "note": "connect screen, settings (browser + Android) · happy + unhappy paths", "junit": "tests/app.xml", "filter": "test/components/" },
     { "label": "Integration — end-to-end", "note": "real Flow server, built PWA, Chromium desktop + Pixel 7 · happy paths", "junit": "tests/e2e.xml" }
   ],
