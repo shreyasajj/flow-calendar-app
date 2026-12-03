@@ -9,6 +9,10 @@ updates:
     groups:
       capacitor:
         patterns: ['@capacitor/*', '@capacitor-community/*']
+      # react and react-dom must move together (react-dom pins its react version),
+      # so their updates, majors included, come as one PR.
+      react:
+        patterns: ['react', 'react-dom']
       npm-minor-patch:
         update-types: [minor, patch]
   - package-ecosystem: gradle
