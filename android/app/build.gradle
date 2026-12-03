@@ -80,7 +80,7 @@ dependencies {
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     // Real org.json for JVM unit tests (android.jar's copy is a stub there).
-    testImplementation "org.json:json:20250517"
+    testImplementation "org.json:json:20260814"
     testImplementation "org.robolectric:robolectric:4.18.1"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
