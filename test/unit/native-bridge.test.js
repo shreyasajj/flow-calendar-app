@@ -5,7 +5,9 @@ const cap = vi.hoisted(() => ({
   native: true,
   FlowIntent: { getPending: vi.fn(), addListener: vi.fn() },
   FlowWidget: { update: vi.fn() },
-  App: { addListener: vi.fn(), minimizeApp: vi.fn() },
+  App: { addListener: vi.fn(), minimizeApp: vi.fn(), getLaunchUrl: vi.fn() },
+  FlowUpdater: { openUrl: vi.fn() },
+  oidc: { startAppLogin: vi.fn(), finishAppLogin: vi.fn() },
   Speech: {
     available: vi.fn(), checkPermissions: vi.fn(), requestPermissions: vi.fn(),
     removeAllListeners: vi.fn(), addListener: vi.fn(), start: vi.fn(), stop: vi.fn(),
@@ -21,6 +23,7 @@ vi.mock('@capacitor/app', () => ({ App: cap.App }));
 vi.mock('@capacitor-community/speech-recognition', () => ({ SpeechRecognition: cap.Speech }));
 vi.mock('@flow/platform.js', () => ({ setPlatform: cap.setPlatform }));
 vi.mock('../../src/reminders.js', () => cap.reminders);
+vi.mock('../../src/oidc.js', () => cap.oidc);
 
 const H = 60 * 60 * 1000;
 const S = cap.Speech;
@@ -43,6 +46,8 @@ beforeEach(() => {
   cap.FlowIntent.addListener.mockResolvedValue({ remove: vi.fn() });
   cap.FlowWidget.update.mockResolvedValue();
   cap.App.addListener.mockResolvedValue({ remove: vi.fn() });
+  cap.App.getLaunchUrl.mockResolvedValue(undefined);
+  cap.oidc.finishAppLogin.mockResolvedValue(false);
   cap.reminders.listenForReminderActions.mockResolvedValue();
   S.available.mockResolvedValue({ available: true });
   S.checkPermissions.mockResolvedValue({ speechRecognition: 'granted' });
@@ -53,6 +58,7 @@ beforeEach(() => {
   S.stop.mockResolvedValue();
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
   document.body.innerHTML = '';
 });
@@ -64,6 +70,48 @@ describe('setupNative', () => {
     expect(cap.setPlatform).not.toHaveBeenCalled();
     expect(cap.FlowIntent.getPending).not.toHaveBeenCalled();
     expect(cap.App.addListener).not.toHaveBeenCalled();
+  });
+
+  it('Authelia sign-in opens the connected server in the browser', async () => {
+    localStorage.setItem('flow_server_url', 'https://flow.example.com');
+    cap.oidc.startAppLogin.mockImplementation((server, open) => open(`${server}/login`));
+    await start();
+    await hooks().oidcLogin();
+    expect(cap.oidc.startAppLogin.mock.calls[0][0]).toBe('https://flow.example.com');
+    expect(cap.FlowUpdater.openUrl).toHaveBeenCalledWith({ url: 'https://flow.example.com/login' });
+  });
+
+  it('a sign-in link while running reloads signed in, explains failures, and ignores other links', async () => {
+    const reload = vi.fn();
+    const alert = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    vi.stubGlobal('alert', alert);
+    await start();
+    const open = listener(cap.App.addListener, 'appUrlOpen');
+    cap.oidc.finishAppLogin.mockResolvedValueOnce(true);
+    await open({ url: 'com.flowcalendar.app://auth?code=c' });
+    expect(cap.oidc.finishAppLogin).toHaveBeenCalledWith('com.flowcalendar.app://auth?code=c');
+    expect(reload).toHaveBeenCalledTimes(1);
+    await open({ url: 'https://example.com' });
+    expect(reload).toHaveBeenCalledTimes(1);
+    cap.oidc.finishAppLogin.mockRejectedValueOnce(new Error('Sign-in expired. Try again.'));
+    await open({ url: 'com.flowcalendar.app://auth?code=old' });
+    expect(alert).toHaveBeenCalledWith('Sign-in expired. Try again.');
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('finishes a sign-in that launched the app, and starts fine without a launch link', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
+    cap.App.getLaunchUrl.mockResolvedValueOnce({ url: 'com.flowcalendar.app://auth?code=c' });
+    cap.oidc.finishAppLogin.mockResolvedValueOnce(true);
+    await start();
+    expect(reload).toHaveBeenCalled();
+    cap.App.getLaunchUrl.mockRejectedValueOnce(new Error('not implemented'));
+    await start();
+    cap.App.getLaunchUrl.mockResolvedValueOnce({});
+    await start();
+    expect(cap.oidc.finishAppLogin).toHaveBeenCalledTimes(1);
   });
 
   it('pushes the next 48h to the widget on each refresh (max 20, only title/start/end/kind)', async () => {

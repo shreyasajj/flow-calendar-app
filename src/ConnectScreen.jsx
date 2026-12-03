@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { getServerUrl, setServerUrl } from '@flow/api.js';
-import { browserLoginUrl } from './oidc.js';
+import { browserLoginUrl, startAppLogin } from './oidc.js';
+import { isNative } from './native.js';
+import { openExternal } from './updates.js';
 
 export function normalize(input) {
   let url = input.trim().replace(/\/+$/, '');
@@ -59,7 +61,9 @@ export default function ConnectScreen() {
     try {
       const auth = await probe(target);
       if (auth.oidc && !auth.password) {
-        setOidcUrl(browserLoginUrl(target));
+        // The Android app signs in through the browser and is handed a token back.
+        if (isNative) await startAppLogin(target, openExternal);
+        else setOidcUrl(browserLoginUrl(target));
         setBusy(false);
         return;
       }
@@ -93,10 +97,10 @@ export default function ConnectScreen() {
           onChange={(e) => setUrl(e.target.value)}
           autoFocus
         />
-        {oidcUrl && <div role="status">
+        {oidcUrl && <div role="status" className="oidc-choice">
           <p>This server uses Authelia. Open its web app to sign in with your browser.</p>
           <a className="btn primary" href={oidcUrl} target="_blank" rel="noopener noreferrer">Open Flow with Authelia</a>
-          <p className="hint">To use this app's native features, ask your server administrator to also enable APP_PASSWORD.</p>
+          <p className="hint">To use this app instead, install the Android app or ask your server administrator to also enable APP_PASSWORD.</p>
         </div>}
         {error && <div className="error">{error}</div>}
         <button type="submit" className="btn primary" disabled={busy || !url.trim()}>

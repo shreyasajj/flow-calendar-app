@@ -3,6 +3,10 @@
 .connect-card input { width: 100%; }
 .connect-hint { margin: 0; line-height: 1.5; }
 .connect-hint code { color: var(--text); font-size: 12px; }
+/* The browser sign-in offer: stack text and button so they never overlap. */
+.oidc-choice { display: flex; flex-direction: column; gap: 10px; text-align: center; }
+.oidc-choice p { margin: 0; line-height: 1.4; }
+.oidc-choice .btn { display: block; text-decoration: none; }
 
 .settings-body section > label:not(.workday-toggle) {
   display: flex; flex-direction: column; gap: 5px; margin-top: 10px;

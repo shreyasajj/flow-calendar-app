@@ -4,6 +4,9 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { App as CapApp } from '@capacitor/app';
 import { SpeechRecognition } from '@capacitor-community/speech-recognition';
 import { setPlatform } from '@flow/platform.js';
+import { getServerUrl } from '@flow/api.js';
+import { startAppLogin, finishAppLogin } from './oidc.js';
+import { openExternal } from './updates.js';
 import { syncReminders, listenForReminderActions } from './reminders.js';
 import { upcomingItems } from './upcoming.js';
 
@@ -108,7 +111,20 @@ export async function setupNative() {
       syncReminders(data);
       updateWidget(data);
     },
+    oidcLogin: () => startAppLogin(getServerUrl(), openExternal),
   });
+
+  // Back from Authelia in the browser (com.flowcalendar.app://auth?code=…).
+  const onAppLink = (url) => finishAppLogin(url).then(
+    (signedIn) => signedIn && window.location.reload(),
+    (error) => window.alert(error.message),
+  );
+  CapApp.addListener('appUrlOpen', ({ url }) => onAppLink(url));
+  // …or launched by it, if Android closed the app meanwhile.
+  try {
+    const launch = await CapApp.getLaunchUrl();
+    if (launch?.url) await onAppLink(launch.url);
+  } catch { /* no launch URL */ }
 
   listenForReminderActions().catch(() => {});
 
