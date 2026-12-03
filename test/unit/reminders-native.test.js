@@ -15,7 +15,7 @@ const api = vi.hoisted(() => ({ patch: vi.fn() }));
 vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: LN }));
 vi.mock('@flow/api.js', () => api);
 
-const { syncReminders, listenForReminderActions, setReminderPrefs } = await import('../../src/reminders.js');
+const { syncReminders, listenForReminderActions, setReminderPrefs, sendTestReminder } = await import('../../src/reminders.js');
 
 const H = 60 * 60 * 1000;
 const data = () => ({
@@ -176,5 +176,15 @@ describe('reminder actions', () => {
     await tapAction()('tap', taskNotification);
     expect(api.patch).not.toHaveBeenCalled();
     expect(LN.schedule).not.toHaveBeenCalled();
+  });
+});
+
+describe('test reminder', () => {
+  it('"Send a test" shows a reminder on the Flow channel two seconds later', async () => {
+    const before = Date.now();
+    await sendTestReminder();
+    const [n] = LN.schedule.mock.calls[0][0].notifications;
+    expect(n).toMatchObject({ id: 1, channelId: 'flow-reminders', title: 'Flow reminders are on' });
+    expect(n.schedule.at.getTime()).toBeGreaterThanOrEqual(before + 2000);
   });
 });
