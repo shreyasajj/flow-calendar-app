@@ -9,6 +9,7 @@ import java.util.List;
 final class RecordingCall extends PluginCall {
 
     final List<JSObject> resolved = new ArrayList<>();
+    final List<String> rejected = new ArrayList<>();
 
     RecordingCall(String method, JSObject data) {
         super(null, "test", "cb-" + method, method, data);
@@ -22,5 +23,10 @@ final class RecordingCall extends PluginCall {
     @Override
     public void resolve() {
         resolved.add(new JSObject());
+    }
+
+    @Override
+    public void reject(String msg) {
+        rejected.add(msg);
     }
 }

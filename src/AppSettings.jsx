@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { getServerUrl } from '@flow/api.js';
 import { isNative } from './native.js';
+import { getAutoUpdate, setAutoUpdate, currentVersion, checkNow } from './updates.js';
 import { getReminderPrefs, setReminderPrefs, ensureReminderPermission, sendTestReminder, syncReminders } from './reminders.js';
 
 export function signOut() {
@@ -73,6 +74,54 @@ function RemindersSection({ notify }) {
   );
 }
 
+function UpdatesSection({ notify }) {
+  const [auto, setAuto] = useState(getAutoUpdate);
+  const [version, setVersion] = useState('');
+  const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    currentVersion().then((v) => setVersion(v.name)).catch(() => {});
+  }, []);
+
+  const toggle = (on) => {
+    setAuto(on);
+    setAutoUpdate(on);
+  };
+
+  const check = async () => {
+    setChecking(true);
+    try {
+      const found = await checkNow();
+      if (!found) notify('Flow is up to date');
+      else if (found.reason === 'installing') notify(`Installing ${found.update.name}…`);
+    } catch (e) {
+      notify(`Couldn't check for updates: ${e.message}`);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <section>
+      <h2>⬆️ Updates</h2>
+      <p className="hint">
+        {version && <>This is Flow {version}. </>}
+        Flow looks for a new release when it opens and every few hours, and only installs builds signed with the same
+        key as this one.
+      </p>
+      <label className="workday-toggle">
+        <input type="checkbox" checked={auto} onChange={(e) => toggle(e.target.checked)} />
+        Install updates automatically
+      </label>
+      <div className="inline-row">
+        <button type="button" className="btn" onClick={check} disabled={checking}>
+          {checking ? 'Checking…' : 'Check for updates'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export default function AppSettings({ notify }) {
   return (
     <>
@@ -86,6 +135,7 @@ export default function AppSettings({ notify }) {
         </div>
       </section>
       {isNative && <RemindersSection notify={notify} />}
+      {isNative && <UpdatesSection notify={notify} />}
     </>
   );
 }
