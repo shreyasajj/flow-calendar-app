@@ -42,6 +42,14 @@
 
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
 
+            <!-- Back from Authelia sign-in in the browser: com.flowcalendar.app://auth?code=… -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.flowcalendar.app" android:host="auth" />
+            </intent-filter>
+
             <!-- "Share → Flow": turn shared text into a task via AI capture -->
             <intent-filter android:label="Add to Flow">
                 <action android:name="android.intent.action.SEND" />

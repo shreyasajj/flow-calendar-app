@@ -69,7 +69,9 @@ export async function autoInstall(update) {
   }
 }
 
-export const openReleasePage = (update) => FlowUpdater.openUrl({ url: update?.page || RELEASES_URL });
+/** Open a web page in the phone's browser. */
+export const openExternal = (url) => FlowUpdater.openUrl({ url });
+export const openReleasePage = (update) => openExternal(update?.page || RELEASES_URL);
 export const openInstallSettings = () => FlowUpdater.openInstallSettings();
 
 /** Ask the UI to show the "Update available" dialog. */
