@@ -46,8 +46,8 @@ onto any static HTTPS host and see [Server setup](#server-setup).
 |---|---|
 | **Connect to any Flow server**, switch servers / sign out from Settings | PWA + Android |
 | **Offline view**: shows your last synced plan when the server can't be reached, retries automatically | PWA + Android (also in the server's web UI) |
-| **Native voice capture**: Android's own speech recognition (browser speech recognition doesn't work in Android's WebView). If the server has Whisper set up, that's used instead | Android |
-| **Reminders**: a notification N minutes before each scheduled block (and optionally each event), with **✓ Mark done** and **Snooze 10 min** buttons. These are rebuilt on every refresh because Flow replans constantly | Android |
+| **Native voice capture**: Android's own speech recognition (browser speech recognition doesn't work in Android's WebView). If the server has Whisper set up, that's used instead. Works for the whole AI conversation: creating tasks and (repeating) events, changing existing events, and answering the AI's follow-up questions | Android |
+| **Reminders**: a notification N minutes before each scheduled block (and optionally each event, including every occurrence of a repeating event), with **✓ Mark done** and **Snooze 10 min** buttons. These are rebuilt on every refresh because Flow replans constantly | Android |
 | **Home-screen widget "Next up"**: your next 3 blocks, plus 🎤 and ＋ buttons | Android |
 | **Quick-settings tile "Flow voice"** and **long-press shortcuts** (Voice add / New task) | Android |
 | **Share → Flow**: share text from any app (email, chat, browser) to *Add to Flow* and the AI capture opens with it filled in | Android + installed PWA (`share_target`) |

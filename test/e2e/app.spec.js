@@ -51,8 +51,27 @@ test.describe('Flow app against a real server', () => {
   test('shared text opens AI capture prefilled (PWA share target)', async ({ page }) => {
     await connectAndSignIn(page);
     await page.goto('/?title=Dentist&text=book%20a%20cleaning%20next%20week');
-    await expect(page.getByText('Add task by voice')).toBeVisible();
+    await expect(page.getByText('Ask Flow AI')).toBeVisible();
     await expect(page.getByPlaceholder(/type it here/)).toHaveValue('Dentist book a cleaning next week');
+  });
+
+  test('a repeating event from the server shows on the plan and opens with its repeat settings', async ({ page, request }) => {
+    const title = `E2E gym ${Date.now()}`;
+    // Started yesterday at this time, so today's occurrence is now, whatever the time zones.
+    const start = Date.now() - 24 * 60 * 60 * 1000;
+    const { event } = await api(request, '/events', {
+      method: 'POST',
+      data: { title, start_ts: start, end_ts: start + 60 * 60 * 1000, repeat: { freq: 'daily' }, fixed: true },
+    });
+    await connectAndSignIn(page);
+    const item = page.getByTitle(title).first();
+    await expect(item).toContainText(`↻ ${title}`);
+    await item.click();
+    await expect(page.getByLabel('Apply to')).toHaveValue('this');
+    await page.getByLabel('Apply to').selectOption('series');
+    await expect(page.getByRole('combobox', { name: /^Repeat/ })).toHaveValue('daily');
+    await expect(page.getByLabel(/Fixed time/)).toBeChecked();
+    await api(request, `/events/${event.id}?scope=series`, { method: 'DELETE' });
   });
 
   test('settings show the connected server and can switch servers', async ({ page }) => {
