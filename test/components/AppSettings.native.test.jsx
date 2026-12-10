@@ -14,7 +14,8 @@ const LN = vi.hoisted(() => ({
   addListener: vi.fn(),
 }));
 vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: LN }));
-vi.mock('../../src/native.js', () => ({ isNative: true }));
+const native = vi.hoisted(() => ({ isNative: true, forgetPlan: vi.fn() }));
+vi.mock('../../src/native.js', () => native);
 
 const { default: AppSettings } = await import('../../src/AppSettings.jsx');
 const { getReminderPrefs, setReminderPrefs } = await import('../../src/reminders.js');
@@ -118,5 +119,22 @@ describe('<AppSettings> reminders on Android — unhappy paths', () => {
     const { notify } = setup();
     await userEvent.click(screen.getByRole('button', { name: 'Send test notification' }));
     await waitFor(() => expect(notify).toHaveBeenCalledWith("Couldn't send a test notification: Exact alarms are not allowed"));
+  });
+});
+
+describe('<AppSettings> leaving the server on Android', () => {
+  it('switch server / sign out empties the widget and cancels reminders before forgetting the server', async () => {
+    localStorage.setItem('flow_server_url', 'https://flow.example.com');
+    localStorage.setItem('flow_snapshot', JSON.stringify(snapshot));
+    vi.stubGlobal('location', { ...window.location, replace: vi.fn() });
+    vi.stubGlobal('fetch', vi.fn());
+    const seen = [];
+    native.forgetPlan.mockImplementation(async () => { seen.push(localStorage.getItem('flow_server_url')); });
+    setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Switch server / sign out' }));
+    await waitFor(() => expect(window.location.replace).toHaveBeenCalledWith('/'));
+    expect(seen).toEqual(['https://flow.example.com']);
+    expect(localStorage.getItem('flow_server_url')).toBeNull();
+    vi.unstubAllGlobals();
   });
 });

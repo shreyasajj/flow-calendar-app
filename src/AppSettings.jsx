@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getServerUrl, apiUrl } from '@flow/api.js';
-import { isNative } from './native.js';
+import { isNative, forgetPlan } from './native.js';
 import { getAutoUpdate, setAutoUpdate, currentVersion, checkNow } from './updates.js';
 import { getReminderPrefs, setReminderPrefs, ensureReminderPermission, sendTestReminder, syncReminders } from './reminders.js';
 
@@ -30,8 +30,12 @@ export async function endSession() {
   localStorage.removeItem('flow_token');
 }
 
-/** Forget the server and everything from it, after ending the session there (see endSession). */
+/**
+ * Forget the server and everything from it, after ending the session there (see endSession). The
+ * widget and reminders are cleared first, while the old plan is still known to be the old one.
+ */
 export async function signOut() {
+  await forgetPlan();
   await endSession();
   localStorage.removeItem('flow_snapshot');
   localStorage.removeItem('flow_server_url');

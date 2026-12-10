@@ -12,7 +12,7 @@ const cap = vi.hoisted(() => ({
     available: vi.fn(), checkPermissions: vi.fn(), requestPermissions: vi.fn(),
     removeAllListeners: vi.fn(), addListener: vi.fn(), start: vi.fn(), stop: vi.fn(),
   },
-  reminders: { syncReminders: vi.fn(), listenForReminderActions: vi.fn() },
+  reminders: { syncReminders: vi.fn(), listenForReminderActions: vi.fn(), cancelReminders: vi.fn() },
   setPlatform: vi.fn(),
 }));
 vi.mock('@capacitor/core', () => ({
@@ -49,6 +49,7 @@ beforeEach(() => {
   cap.App.getLaunchUrl.mockResolvedValue(undefined);
   cap.oidc.finishAppLogin.mockResolvedValue(false);
   cap.reminders.listenForReminderActions.mockResolvedValue();
+  cap.reminders.cancelReminders.mockResolvedValue();
   S.available.mockResolvedValue({ available: true });
   S.checkPermissions.mockResolvedValue({ speechRecognition: 'granted' });
   S.requestPermissions.mockResolvedValue({ speechRecognition: 'granted' });
@@ -300,5 +301,66 @@ describe('native speech', () => {
     S.stop.mockRejectedValue(new Error('Not listening'));
     await expect(s.stop()).resolves.toBeUndefined();
     expect(S.stop).toHaveBeenCalledOnce();
+  });
+});
+
+describe('nothing of a plan stays on the phone after signing out', () => {
+  const forgotten = () => cap.FlowWidget.update.mock.calls.some(([arg]) => arg?.items?.length === 0) && cap.reminders.cancelReminders.mock.calls.length > 0;
+
+  it('with no saved plan at start, the widget is emptied and reminders are cancelled', async () => {
+    localStorage.setItem('flow_server_url', 'https://flow.example.com');
+    await start();
+    expect(cap.FlowWidget.update).toHaveBeenCalledWith({ items: [] });
+    expect(cap.reminders.cancelReminders).toHaveBeenCalledOnce();
+  });
+
+  it('leaving the app after signing out in the shared UI clears them', async () => {
+    localStorage.setItem('flow_server_url', 'https://flow.example.com');
+    localStorage.setItem('flow_snapshot', '{}');
+    await start();
+    const pause = listener(cap.App.addListener, 'pause');
+    pause();
+    expect(forgotten()).toBe(false);
+    localStorage.removeItem('flow_snapshot'); // what the shared UI's Sign out does
+    pause();
+    expect(cap.FlowWidget.update).toHaveBeenCalledWith({ items: [] });
+    expect(cap.reminders.cancelReminders).toHaveBeenCalledOnce();
+  });
+
+  it('a saved plan is left alone, so an expired session keeps its reminders', async () => {
+    localStorage.setItem('flow_server_url', 'https://flow.example.com');
+    localStorage.setItem('flow_snapshot', '{}');
+    await start();
+    expect(forgotten()).toBe(false);
+  });
+
+  it('an app plugin that cannot report leaving does not break start', async () => {
+    cap.App.addListener.mockImplementation(async (name) => {
+      if (name === 'pause') throw new Error('not implemented');
+      return { remove: vi.fn() };
+    });
+    await start();
+    await flush();
+    expect(cap.App.addListener).toHaveBeenCalledWith('backButton', expect.any(Function));
+  });
+
+  it('before any server is connected there is nothing to forget', async () => {
+    await start();
+    expect(cap.FlowWidget.update).not.toHaveBeenCalled();
+    expect(cap.reminders.cancelReminders).not.toHaveBeenCalled();
+  });
+
+  it('a phone without the widget still cancels reminders', async () => {
+    cap.FlowWidget.update.mockRejectedValue(new Error('No widget placed'));
+    const { forgetPlan } = await start();
+    await expect(forgetPlan()).resolves.toBeUndefined();
+    expect(cap.reminders.cancelReminders).toHaveBeenCalled();
+  });
+
+  it('in the browser forgetPlan does nothing', async () => {
+    const { forgetPlan } = await start({ native: false });
+    await forgetPlan();
+    expect(cap.FlowWidget.update).not.toHaveBeenCalled();
+    expect(cap.reminders.cancelReminders).not.toHaveBeenCalled();
   });
 });

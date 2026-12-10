@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { getServerUrl, setServerUrl } from '@flow/api.js';
 import { browserLoginUrl, startAppLogin } from './oidc.js';
-import { isNative } from './native.js';
+import { isNative, forgetPlan } from './native.js';
 import { openExternal } from './updates.js';
 import { endSession } from './AppSettings.jsx';
 
@@ -69,7 +69,9 @@ export default function ConnectScreen() {
         return;
       }
       if (target !== getServerUrl()) {
-        // Another server: end the session on the old one first, as signing out does.
+        // Another server: clear the old plan off the phone and end the session on the old one
+        // first, as signing out does.
+        await forgetPlan();
         await endSession();
         localStorage.removeItem('flow_snapshot');
       }

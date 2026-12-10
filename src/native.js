@@ -7,7 +7,7 @@ import { setPlatform } from '@flow/platform.js';
 import { getServerUrl } from '@flow/api.js';
 import { startAppLogin, finishAppLogin } from './oidc.js';
 import { openExternal } from './updates.js';
-import { syncReminders, listenForReminderActions } from './reminders.js';
+import { syncReminders, listenForReminderActions, cancelReminders } from './reminders.js';
 import { upcomingItems } from './upcoming.js';
 
 export const isNative = Capacitor.isNativePlatform();
@@ -23,6 +23,24 @@ function updateWidget(data) {
     .slice(0, 20)
     .map(({ title, start, end, kind }) => ({ title, start, end, kind }));
   return FlowWidget.update({ items }).catch(() => {});
+}
+
+/**
+ * Take the old plan off the phone: empty the widget and cancel every reminder. Used when signing
+ * out or switching server. Nothing to do in the browser.
+ */
+export async function forgetPlan() {
+  if (!isNative) return;
+  await Promise.all([FlowWidget.update({ items: [] }).catch(() => {}), cancelReminders()]);
+}
+
+/**
+ * The shared UI's own Sign out has no hook, but it removes the saved plan. Connected to a server
+ * with no saved plan means signed out (or never loaded): forget what the phone still shows. A
+ * session that merely expired keeps its saved plan, and with it its reminders.
+ */
+function forgetPlanIfSignedOut() {
+  if (localStorage.getItem('flow_server_url') && !localStorage.getItem('flow_snapshot')) forgetPlan();
 }
 
 /** Turn a native "open" request into URL params (at launch) the shared UI understands. */
@@ -127,6 +145,10 @@ export async function setupNative() {
   } catch { /* no launch URL */ }
 
   listenForReminderActions().catch(() => {});
+
+  forgetPlanIfSignedOut();
+  // Leaving the app is the moment a sign-out in the shared UI is acted on.
+  CapApp.addListener('pause', forgetPlanIfSignedOut).catch(() => {});
 
   // Launched from share sheet / shortcut / widget / tile → open the right dialog.
   try {

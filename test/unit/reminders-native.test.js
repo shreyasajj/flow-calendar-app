@@ -15,7 +15,7 @@ const api = vi.hoisted(() => ({ patch: vi.fn() }));
 vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: LN }));
 vi.mock('@flow/api.js', () => api);
 
-const { syncReminders, listenForReminderActions, setReminderPrefs, sendTestReminder } = await import('../../src/reminders.js');
+const { syncReminders, listenForReminderActions, setReminderPrefs, sendTestReminder, cancelReminders } = await import('../../src/reminders.js');
 
 const H = 60 * 60 * 1000;
 const data = () => ({
@@ -186,5 +186,34 @@ describe('test reminder', () => {
     const [n] = LN.schedule.mock.calls[0][0].notifications;
     expect(n).toMatchObject({ id: 1, channelId: 'flow-reminders', title: 'Flow reminders are on' });
     expect(n.schedule.at.getTime()).toBeGreaterThanOrEqual(before + 2000);
+  });
+});
+
+describe('cancelReminders (signing out, switching server)', () => {
+  it('cancels everything pending, snoozes included', async () => {
+    LN.getPending.mockResolvedValue({ notifications: [{ id: 11 }, { id: 12, extra: { snoozed: true } }, { id: 1 }] });
+    await cancelReminders();
+    expect(LN.cancel).toHaveBeenCalledWith({ notifications: [{ id: 11 }, { id: 12 }, { id: 1 }] });
+  });
+
+  it('does nothing when nothing is pending', async () => {
+    await cancelReminders();
+    expect(LN.cancel).not.toHaveBeenCalled();
+  });
+
+  it('swallows a plugin error', async () => {
+    LN.getPending.mockRejectedValue(new Error('not implemented'));
+    await expect(cancelReminders()).resolves.toBeUndefined();
+  });
+
+  it('waits for a refresh in progress, so nothing it sets survives', async () => {
+    let release;
+    LN.checkPermissions.mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    const sync = syncReminders(data());
+    const cancel = cancelReminders();
+    release({ display: 'granted' });
+    await sync;
+    await cancel;
+    expect(LN.schedule.mock.invocationCallOrder[0]).toBeLessThan(LN.getPending.mock.invocationCallOrder.at(-1));
   });
 });

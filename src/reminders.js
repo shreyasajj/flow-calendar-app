@@ -117,6 +117,20 @@ export function syncReminders(data) {
   return queue;
 }
 
+/**
+ * Cancel every pending Flow notification, snoozes included: the plan they announce is gone
+ * (signed out, or another server). After any refresh still in progress. Errors are swallowed.
+ */
+export function cancelReminders() {
+  queue = queue
+    .then(async () => {
+      const { notifications } = await LocalNotifications.getPending();
+      if (notifications.length) await LocalNotifications.cancel({ notifications: notifications.map((n) => ({ id: n.id })) });
+    })
+    .catch(() => {});
+  return queue;
+}
+
 /** Handles taps on the notification's action buttons. */
 export function listenForReminderActions() {
   return LocalNotifications.addListener('localNotificationActionPerformed', async ({ actionId, notification }) => {
