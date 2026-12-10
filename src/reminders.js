@@ -1,7 +1,9 @@
 // Native reminders: a local notification shortly before each scheduled block
-// and event, with "Mark done" / "Snooze" actions. The schedule is replanned
-// constantly, so on every data refresh we cancel what we set last time and
-// schedule the next 48h again.
+// and event, with "Mark done" / "Snooze" actions. The plan holds still until
+// something changes; the app reloads it when the server says it changed (and at
+// least hourly), and on every such load we cancel what we set last time and
+// schedule the next 48h again, so a block that moved is never announced at its
+// old time.
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { patch } from '@flow/api.js';
 import { upcomingItems, stableId } from './upcoming.js';
