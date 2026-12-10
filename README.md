@@ -11,7 +11,10 @@ The server still serves its own built-in web UI. This app reuses that same UI co
 
 On first launch you enter your server's address (e.g. `https://flow.example.com`,
 `http://192.168.1.20:3000`, or a Tailscale name). The app checks it's a Flow server,
-then signs in with the server's `APP_PASSWORD` if it has one.
+then signs in with the server's `APP_PASSWORD` if it has one. Signing in returns a session token, kept
+on this device; **Switch server / sign out** in Settings also ends that session on the server. That is best
+effort: if the server can't be reached within three seconds, or is too old to know sign-out, the app
+forgets the token all the same.
 
 ## Install
 
@@ -113,7 +116,7 @@ environment:
 ```
 
 Auth uses the `x-auth-token` header, not cookies, so allowing an origin gives it no access by
-itself. Callers still need the password.
+itself. Callers still need to sign in, and send the session token they get back.
 
 ## Develop
 
@@ -168,7 +171,7 @@ from the internet, use HTTPS.
 |---|---|---|
 | `npm run lint` | Lint | ESLint (recommended rules + React's rules of hooks) on the app's code and tests |
 | `npm test` | Unit + component: **happy and unhappy paths** | Reminder scheduling and its Android plugin calls (permission denied, plugin errors, "Mark done" while offline), widget data, URL handling, the connect screen (timeouts, server errors, not-a-Flow-server), and the settings screen in the browser and on Android |
-| `npx playwright test` | End-to-end integration: **happy paths only** | A real `flow_calendar_server` with a fresh database, the built PWA served from another origin (so CORS is real), and Chromium in desktop and Pixel 7 layouts: connect, sign in, create and complete tasks, share target, switch servers |
+| `npx playwright test` | End-to-end integration: **happy paths only** | A real `flow_calendar_server` with a fresh database, the built PWA served from another origin (so CORS is real), and Chromium in desktop and Pixel 7 layouts: connect, sign in, create and complete tasks, share target, switch servers, sign out (the old session is refused), and a Home Assistant token created in Settings (accepted for captures, refused elsewhere, dead once revoked) |
 | `cd android && ./gradlew testDebugUnitTest jacocoTestReport lintDebug` | Unit: **happy and unhappy paths** | JVM tests with Robolectric: share-sheet text and launcher shortcuts, the home-screen widget, the quick-settings tile on Android 13 and 14, plus coverage (JaCoCo) and Android lint |
 | `cd android && ./gradlew connectedDebugAndroidTest` | Instrumented | Tests on a connected phone or emulator (real Intents and URIs) |
 

@@ -1,10 +1,31 @@
 import { useEffect, useState } from 'react';
-import { getServerUrl } from '@flow/api.js';
+import { getServerUrl, apiUrl } from '@flow/api.js';
 import { isNative } from './native.js';
 import { getAutoUpdate, setAutoUpdate, currentVersion, checkNow } from './updates.js';
 import { getReminderPrefs, setReminderPrefs, ensureReminderPermission, sendTestReminder, syncReminders } from './reminders.js';
 
-export function signOut() {
+const LOGOUT_WAIT_MS = 3000;
+
+/**
+ * Forget the server and everything from it. When a token is held, the server is first asked to end
+ * that session: best effort, for at most three seconds, and every failure is ignored (offline, or an
+ * older server without sign-out), so the device forgets the token either way.
+ */
+export async function signOut() {
+  const token = localStorage.getItem('flow_token');
+  if (token) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), LOGOUT_WAIT_MS);
+    try {
+      await fetch(apiUrl('/auth/logout'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-auth-token': token },
+        body: '{}',
+        signal: controller.signal,
+      });
+    } catch { /* not told; the token is forgotten below all the same */ }
+    clearTimeout(timer);
+  }
   localStorage.removeItem('flow_token');
   localStorage.removeItem('flow_snapshot');
   localStorage.removeItem('flow_server_url');
