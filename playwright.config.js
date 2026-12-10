@@ -45,6 +45,9 @@ export default defineConfig({
         APP_PASSWORD: E2E.password,
         CORS_ORIGINS: APP_ORIGIN,
         TZ: 'UTC',
+        // Every test signs in from the same address, faster than a person could: lift the
+        // per-minute limit meant for real clients so the suite does not trip it.
+        RATE_LIMIT_PER_MINUTE: '10000',
       },
       reuseExistingServer: false,
       timeout: 30000,

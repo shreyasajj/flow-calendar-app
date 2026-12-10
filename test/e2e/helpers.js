@@ -45,3 +45,20 @@ export async function connectAndSignIn(page) {
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.locator('.app')).toBeVisible();
 }
+
+const isPhone = (page) => (page.viewportSize()?.width ?? 1000) < 700;
+
+/** Open the task list, from the sidebar on a desktop or the bottom navigation on a phone. */
+export async function openTasks(page) {
+  await (isPhone(page) ? page.locator('.bottom-nav').getByText('Tasks') : page.locator('.sidebar').getByText('Tasks')).click();
+}
+
+/** The planned block of the task titled `title` on the calendar, paging forward until it shows. */
+export async function findBlock(page, title) {
+  const block = page.locator('.cal-item.block', { has: page.locator('.item-title', { hasText: title }) }).first();
+  for (let page_ = 0; page_ < 21 && !(await block.count()); page_ += 1) {
+    await page.getByRole('button', { name: '›' }).click();
+  }
+  await expect(block).toBeVisible();
+  return block;
+}
