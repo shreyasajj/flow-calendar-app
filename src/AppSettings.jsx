@@ -7,11 +7,12 @@ import { getReminderPrefs, setReminderPrefs, ensureReminderPermission, sendTestR
 const LOGOUT_WAIT_MS = 3000;
 
 /**
- * Forget the server and everything from it. When a token is held, the server is first asked to end
- * that session: best effort, for at most three seconds, and every failure is ignored (offline, or an
- * older server without sign-out), so the device forgets the token either way.
+ * End the session on the server this device is connected to, then forget its token. Best effort,
+ * for at most three seconds, and every failure is ignored (offline, or an older server without
+ * sign-out), so the device forgets the token either way. Used when signing out and when switching
+ * to another server.
  */
-export async function signOut() {
+export async function endSession() {
   const token = localStorage.getItem('flow_token');
   if (token) {
     const controller = new AbortController();
@@ -27,6 +28,11 @@ export async function signOut() {
     clearTimeout(timer);
   }
   localStorage.removeItem('flow_token');
+}
+
+/** Forget the server and everything from it, after ending the session there (see endSession). */
+export async function signOut() {
+  await endSession();
   localStorage.removeItem('flow_snapshot');
   localStorage.removeItem('flow_server_url');
   window.location.replace('/');

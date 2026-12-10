@@ -60,8 +60,43 @@ describe('<ConnectScreen>', () => {
     expect(await screen.findByText(/Could not connect.*CORS_ORIGINS/)).toBeInTheDocument();
   });
 
+  it('switching server first ends the session on the old one', async () => {
+    localStorage.setItem('flow_server_url', 'https://old.example.com');
+    localStorage.setItem('flow_token', 'old-session');
+    const fetchMock = vi.fn(async (url) => {
+      if (String(url).endsWith('/auth/logout')) {
+        expect(localStorage.getItem('flow_token')).toBe('old-session'); // still held while the old server is told
+        return json({ ok: true });
+      }
+      return json({ app: 'flow-calendar', ok: true });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    await connectTo('new.example.com');
+    const logout = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/auth/logout'));
+    expect(logout[0]).toBe('https://old.example.com/api/auth/logout');
+    expect(logout[1].method).toBe('POST');
+    expect(logout[1].headers['x-auth-token']).toBe('old-session');
+    expect(localStorage.getItem('flow_token')).toBeNull();
+    expect(localStorage.getItem('flow_server_url')).toBe('https://new.example.com');
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it('an old server that cannot be reached does not stop the switch', async () => {
+    localStorage.setItem('flow_server_url', 'https://old.example.com');
+    localStorage.setItem('flow_token', 'old-session');
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      if (String(url).endsWith('/auth/logout')) throw new TypeError('Failed to fetch');
+      return json({ app: 'flow-calendar', ok: true });
+    }));
+    await connectTo('new.example.com');
+    expect(localStorage.getItem('flow_token')).toBeNull();
+    expect(localStorage.getItem('flow_server_url')).toBe('https://new.example.com');
+    expect(reload).toHaveBeenCalled();
+  });
+
   it('reconnecting to the same server keeps the sign-in and offline snapshot', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => json({ app: 'flow-calendar', ok: true })));
+    const fetchMock = vi.fn(async () => json({ app: 'flow-calendar', ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
     localStorage.setItem('flow_server_url', 'https://flow.example.com');
     localStorage.setItem('flow_token', 'tok');
     localStorage.setItem('flow_snapshot', '{}');
@@ -70,6 +105,7 @@ describe('<ConnectScreen>', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
     expect(localStorage.getItem('flow_token')).toBe('tok');
     expect(localStorage.getItem('flow_snapshot')).toBe('{}');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/auth/logout'))).toBe(false);
     expect(reload).toHaveBeenCalled();
   });
 });

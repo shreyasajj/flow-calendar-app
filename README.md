@@ -12,7 +12,8 @@ The server still serves its own built-in web UI. This app reuses that same UI co
 On first launch you enter your server's address (e.g. `https://flow.example.com`,
 `http://192.168.1.20:3000`, or a Tailscale name). The app checks it's a Flow server,
 then signs in with the server's `APP_PASSWORD` if it has one. Signing in returns a session token, kept
-on this device; **Switch server / sign out** in Settings also ends that session on the server. That is best
+on this device; **Switch server / sign out** in Settings, or connecting to another server from the connect
+screen, also ends that session on the old server. That is best
 effort: if the server can't be reached within three seconds, or is too old to know sign-out, the app
 forgets the token all the same.
 

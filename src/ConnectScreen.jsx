@@ -3,6 +3,7 @@ import { getServerUrl, setServerUrl } from '@flow/api.js';
 import { browserLoginUrl, startAppLogin } from './oidc.js';
 import { isNative } from './native.js';
 import { openExternal } from './updates.js';
+import { endSession } from './AppSettings.jsx';
 
 export function normalize(input) {
   let url = input.trim().replace(/\/+$/, '');
@@ -68,7 +69,8 @@ export default function ConnectScreen() {
         return;
       }
       if (target !== getServerUrl()) {
-        localStorage.removeItem('flow_token');
+        // Another server: end the session on the old one first, as signing out does.
+        await endSession();
         localStorage.removeItem('flow_snapshot');
       }
       setServerUrl(target);
