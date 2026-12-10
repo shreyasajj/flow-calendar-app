@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { api, connectAndSignIn, E2E } from './helpers.js';
+import { api, connectAndSignIn, openSettings, E2E } from './helpers.js';
 
 // Happy paths only: real server, real browser, real HTTP/CORS. Failure handling
 // (wrong password, not a Flow server, offline) is covered by component tests.
@@ -81,5 +81,40 @@ test.describe('Flow app against a real server', () => {
     await expect(page.getByText(E2E.serverUrl)).toBeVisible();
     await page.getByRole('button', { name: /switch server/i }).click();
     await expect(page.getByLabel('Server address')).toBeVisible();
+  });
+
+  test('sign out returns to the sign-in screen and the old session is refused', async ({ page, request }) => {
+    await connectAndSignIn(page);
+    const token = await page.evaluate(() => localStorage.getItem('flow_token'));
+    expect(token).toBeTruthy();
+    expect(token).not.toBe(E2E.password);
+    await openSettings(page);
+    await page.locator('main').getByRole('button', { name: 'Sign out', exact: true }).click();
+    await expect(page.getByText('This instance is password protected.')).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('flow_token'))).toBeNull();
+    const after = await request.get(`${E2E.serverUrl}/api/tasks`, { headers: { 'x-auth-token': token } });
+    expect(after.status()).toBe(401);
+  });
+
+  test('a token created in Settings is accepted by the server and refused on settings', async ({ page, request }) => {
+    await connectAndSignIn(page);
+    await openSettings(page);
+    const section = page.locator('section', { has: page.getByRole('heading', { name: 'Home Assistant and other voice devices' }) });
+    await section.getByRole('button', { name: 'Create token' }).click();
+    const token = await section.getByLabel('Token').inputValue();
+    expect(token).toMatch(/^flow_/);
+    const bearer = { authorization: `Bearer ${token}` };
+
+    const capture = await request.post(`${E2E.serverUrl}/api/capture`, { headers: bearer, data: { text: `E2E token check ${Date.now()}`, source: 'api', wait_ms: 0 } });
+    expect(capture.status()).toBe(201);
+    const settings = await request.get(`${E2E.serverUrl}/api/settings`, { headers: bearer });
+    expect(settings.status()).toBe(403);
+
+    // Done hides the token; revoking it (after the question) stops it working.
+    await section.getByRole('button', { name: 'Done' }).click();
+    await expect(section.getByLabel('Token')).toHaveCount(0);
+    page.once('dialog', (dialog) => dialog.accept());
+    await section.locator('.list-row', { hasText: 'Home Assistant' }).first().getByRole('button', { name: 'Revoke' }).click();
+    await expect.poll(async () => (await request.post(`${E2E.serverUrl}/api/capture`, { headers: bearer, data: { text: 'after revoke', source: 'api', wait_ms: 0 } })).status()).toBe(401);
   });
 });
