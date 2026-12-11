@@ -133,6 +133,9 @@ function closeTopModal() {
 }
 
 export async function setupNative() {
+  // The PWA's "Start my day" shortcut opens /?action=start-day: the app's own launch, so the shared
+  // UI may act on it (a link to the server's own pages never does).
+  if (!isNative && new URLSearchParams(window.location.search).get('action') === 'start-day') setPlatform({ launch: 'start-day' });
   if (!isNative) return;
 
   setPlatform({
@@ -167,6 +170,7 @@ export async function setupNative() {
     const pending = await FlowIntent.getPending();
     const url = pending?.modal && launchUrlFor(pending);
     if (url) window.history.replaceState(null, '', url);
+    if (pending?.modal === 'start-day') setPlatform({ launch: 'start-day' });
   } catch { /* plugin missing on this build */ }
   // …and while already running.
   FlowIntent.addListener('open', (detail) => {

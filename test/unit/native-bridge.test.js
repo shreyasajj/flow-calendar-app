@@ -194,10 +194,21 @@ describe('setupNative', () => {
     expect(window.location.search).toBe('?new=task');
   });
 
-  it('a start-day launch becomes the start-day action', async () => {
+  it('a start-day launch becomes the start-day action, marked as the app\'s own launch', async () => {
     cap.FlowIntent.getPending.mockResolvedValue({ modal: 'start-day' });
     await start();
     expect(window.location.search).toBe('?action=start-day');
+    expect(cap.setPlatform).toHaveBeenCalledWith({ launch: 'start-day' });
+  });
+
+  it('in the browser, the PWA shortcut to start the day is the app\'s own launch; nothing else is', async () => {
+    window.history.replaceState(null, '', '/?action=start-day');
+    await start({ native: false });
+    expect(cap.setPlatform).toHaveBeenCalledWith({ launch: 'start-day' });
+    vi.clearAllMocks();
+    window.history.replaceState(null, '', '/?new=task');
+    await start({ native: false });
+    expect(cap.setPlatform).not.toHaveBeenCalled();
   });
 
   it('a start-day request while running reaches the page as flow:open', async () => {
