@@ -79,17 +79,20 @@ export async function findBlock(page, title) {
   return block;
 }
 
-let nextPort = 3990;
+// Each worker of a parallel run has ports of its own: two workers counting from the same port would
+// find each other's server answering, and share it.
+let nextPort = 3990 + 200 * Number(process.env.TEST_PARALLEL_INDEX ?? 0);
 
 /**
  * A Flow server of its own for one test, on a fresh database: for what can happen once per server
  * (a day is started once). `serverDir` is a checkout of flow_calendar_server (default: the one the
  * suite runs against). `upgraded`: the database is one from before P4 (schema 6, with settings
  * saved), so this version's migration treats it as an existing one: day shape off, the offer made.
+ * `tz`: the zone the server runs and plans in (default UTC); the browser's `timezoneId` should match.
  * Returns { url, api(path, { method, data }) → JSON of a success, fetch(path, …) → the response, stop() };
  * call stop() when done.
  */
-export async function startServer(request, { serverDir = E2E.serverDir, upgraded = false } = {}) {
+export async function startServer(request, { serverDir = E2E.serverDir, upgraded = false, tz = 'UTC' } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-e2e-own-'));
   if (upgraded) {
     const { default: Database } = await import(pathToFileURL(createRequire(path.join(serverDir, 'server/package.json')).resolve('better-sqlite3')).href);
@@ -106,7 +109,7 @@ export async function startServer(request, { serverDir = E2E.serverDir, upgraded
   const child = spawn(process.execPath, [path.join(serverDir, 'server/src/index.js')], {
     env: {
       ...process.env, DATA_DIR: dataDir, HOST: '127.0.0.1', PORT: String(port), APP_PASSWORD: E2E.password,
-      CORS_ORIGINS: E2E.appOrigin, TZ: 'UTC', RATE_LIMIT_PER_MINUTE: '10000',
+      CORS_ORIGINS: E2E.appOrigin, TZ: tz, RATE_LIMIT_PER_MINUTE: '10000',
     },
     stdio: 'ignore',
   });
@@ -118,6 +121,8 @@ export async function startServer(request, { serverDir = E2E.serverDir, upgraded
   };
   try {
     await expect.poll(async () => (await request.get(`${url}/api/health`).catch(() => null))?.ok() ?? false, { timeout: 15000 }).toBe(true);
+    // Answered by this server, not by one already on the port (it would have exited, unable to bind).
+    expect(child.exitCode, `the server on port ${port} exited`).toBeNull();
   } catch (e) {
     await stop();
     throw e;

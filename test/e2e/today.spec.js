@@ -200,7 +200,8 @@ test.describe('Today against a server from before P5', () => {
 
   test('it opens on the calendar with no Today tab, and no control of P5 is left dead', async ({ page, request }) => {
     server = await startServer(request, { serverDir: path.resolve(oldDir) });
-    expect((await server.fetch('/today')).status()).toBe(404); // really a server from before P5
+    // E2E_OLD_SERVER_DIR may name a later server (the P5 one, for the pair of 6a): then this pair has nothing to check.
+    test.skip((await server.fetch('/today')).status() !== 404, 'E2E_OLD_SERVER_DIR is a server from P5 on');
     await server.api('/tasks', { method: 'POST', data: { title: 'Plain old task', duration_minutes: 60, earliest_start_ts: workDayAhead() } });
     await connectAndSignIn(page, server.url);
     await expect(page.locator('.calendar')).toBeVisible();
@@ -216,6 +217,7 @@ test.describe('Today against a server from before P5', () => {
 
   test('the "What now?" shortcut opens the calendar', async ({ page, request }) => {
     server = await startServer(request, { serverDir: path.resolve(oldDir) });
+    test.skip((await server.fetch('/today')).status() !== 404, 'E2E_OLD_SERVER_DIR is a server from P5 on');
     await connectAndSignIn(page, server.url);
     await page.goto('/?view=today');
     await expect(page.locator('.calendar')).toBeVisible();
