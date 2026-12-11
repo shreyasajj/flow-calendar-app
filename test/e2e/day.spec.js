@@ -203,7 +203,8 @@ test.describe('Day shape against a server from before P4', () => {
 
   test('on a server without day shape the app shows the plan, no offer, no start button, no day menu, and Settings saves hours as before', async ({ page, request }) => {
     server = await startServer(request, { serverDir: path.resolve(oldDir) });
-    expect((await server.fetch('/day')).status()).toBe(404); // really a server from before P4
+    // E2E_OLD_SERVER_DIR may name a later server (the P4 one, for the pair of P5): then this pair has nothing to check.
+    test.skip((await server.fetch('/day')).status() !== 404, 'E2E_OLD_SERVER_DIR is a server from P4 on');
     await server.api('/tasks', { method: 'POST', data: { title: 'Plain old task', duration_minutes: 60 } });
     await connectAndSignIn(page, server.url);
     await findBlock(page, 'Plain old task');

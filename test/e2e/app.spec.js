@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { api, connectAndSignIn, openSettings, openTasks, findBlock, E2E } from './helpers.js';
+import { api, connectAndSignIn, openCalendar, openSettings, openTasks, findBlock, E2E } from './helpers.js';
 
 // Happy paths only: real server, real browser, real HTTP/CORS. Failure handling
 // (wrong password, not a Flow server, offline) is covered by component tests.
@@ -64,6 +64,8 @@ test.describe('Flow app against a real server', () => {
       data: { title, start_ts: start, end_ts: start + 60 * 60 * 1000, repeat: { freq: 'daily' }, fixed: true },
     });
     await connectAndSignIn(page);
+    // A server from P5 on opens on Today: the plan is one tap away.
+    await openCalendar(page);
     const item = page.getByTitle(title).first();
     await expect(item).toContainText(`↻ ${title}`);
     await item.click();

@@ -59,8 +59,18 @@ export async function openTasks(page) {
   await (isPhone(page) ? page.locator('.bottom-nav').getByText('Tasks') : page.locator('.sidebar').getByText('Tasks')).click();
 }
 
+/**
+ * Open the calendar, from the sidebar on a desktop or the bottom navigation on a phone. A server from
+ * P5 on opens on Today; an older one on the calendar.
+ */
+export async function openCalendar(page) {
+  await (isPhone(page) ? page.locator('.bottom-nav').getByText('Plan') : page.locator('.sidebar').getByText('Calendar')).click();
+  await expect(page.locator('.calendar')).toBeVisible();
+}
+
 /** The planned block of the task titled `title` on the calendar, paging forward until it shows. */
 export async function findBlock(page, title) {
+  if (await page.locator('section.today').count()) await openCalendar(page);
   const block = page.locator('.cal-item.block', { has: page.locator('.item-title', { hasText: title }) }).first();
   for (let page_ = 0; page_ < 21 && !(await block.count()); page_ += 1) {
     await page.getByRole('button', { name: '›' }).click();
