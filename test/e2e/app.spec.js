@@ -187,11 +187,26 @@ test.describe('A plan that holds still', () => {
     await connectAndSignIn(page);
     await openTasks(page);
     await page.evaluate(() => { window.__sameDocument = true; });
+    const asked = { revision: 0, tasks: 0 };
+    page.on('request', (r) => {
+      const path = new URL(r.url()).pathname;
+      if (path.endsWith('/api/revision')) asked.revision += 1;
+      if (path.endsWith('/api/tasks') && r.method() === 'GET') asked.tasks += 1;
+    });
+    // Coming back to the app asks whether anything changed (instead of waiting 30 seconds); while
+    // the number is the same, the lists are not loaded again.
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect.poll(() => asked.revision).toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    expect(asked.tasks).toBe(0);
+
     const title = `From elsewhere ${testInfo.project.name} ${Date.now()}`;
     await newTask(request, { title, duration_minutes: 30 });
-    // Coming back to the app asks whether anything changed (instead of waiting 30 seconds).
+    const checks = asked.revision;
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await expect(page.locator('.task-row', { hasText: title })).toBeVisible();
+    expect(asked.revision).toBeGreaterThan(checks);
+    expect(asked.tasks).toBeGreaterThan(0);
     expect(await page.evaluate(() => window.__sameDocument)).toBe(true);
   });
 
