@@ -100,9 +100,30 @@ describe('buildReminders and the dates owed (a server from P5 on)', () => {
     expect(body([ob({ deadline_kind: 'soft' })])).toMatch(new RegExp(`focus block · due ${at(NOW + 26 * H)}$`));
   });
 
-  it('one that should have been started, or falls short, says to start now', () => {
-    for (const state of ['due_to_start', 'at_risk', 'behind']) expect(body([ob({ state })])).toMatch(/ — start now$/);
-    expect(body([ob({ state: 'later' })])).not.toMatch(/start now/);
+  it('a notification set for later never says "start now": the state it would rest on is the one read now', () => {
+    for (const state of ['due_to_start', 'at_risk', 'behind', 'protected', 'later']) {
+      expect(body([ob({ state })])).not.toMatch(/start now/);
+      expect(body([ob({ state })])).toMatch(new RegExp(`must be done by ${at(NOW + 26 * H)}$`));
+    }
+  });
+
+  it('a date that has passed when the notification shows is not said', () => {
+    // Shown at NOW + H - 5 min (five minutes before the block).
+    for (const deadline of [NOW - H, NOW + H - 6 * MIN, NOW + H - 5 * MIN]) expect(body([ob({ deadline_ts: deadline, state: 'behind' })])).toMatch(/focus block$/);
+    expect(body([ob({ deadline_ts: NOW + H - 4 * MIN })])).toMatch(/must be done by/);
+  });
+
+  it('property: no scheduled body says "start now" or names a date at or before the moment it shows', () => {
+    const states = ['protected', 'due_to_start', 'at_risk', 'behind', 'later', undefined];
+    for (let d = -48; d <= 96; d += 1) {
+      for (const [i, state] of states.entries()) {
+        const deadline = NOW + d * H + (i - 2) * 7 * MIN;
+        const [n] = buildReminders({ ...data, today: { obligations: [ob({ deadline_ts: deadline, state, deadline_kind: i % 2 ? 'soft' : 'hard' })] } }, prefs, NOW);
+        expect(n.body).not.toMatch(/start now/);
+        if (/must be done by|due /.test(n.body)) expect(deadline).toBeGreaterThan(n.schedule.at.getTime());
+        else expect(deadline).toBeLessThanOrEqual(n.schedule.at.getTime());
+      }
+    }
   });
 
   it('events, tasks without a date, and an older server are as before', () => {

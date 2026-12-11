@@ -68,14 +68,13 @@ const FOCUS_MINUTES = 60;
 /**
  * What a task's reminder adds about its date (a server from P5 on: `today.obligations`, the first
  * three dated tasks): " · must be done by Fri 12:00" for a hard date, " · due Fri 12:00" for a soft
- * one, and " — start now" when its recommended start has passed or it is behind. Nothing otherwise.
+ * one. Nothing when the date has passed by the time the notification shows (`shows`), and never
+ * "start now": the notification is set for later, and the state read now may not hold then.
  */
-function owedWords(obligation, at) {
-  if (!obligation?.deadline_ts) return '';
+function owedWords(obligation, at, shows) {
+  if (!obligation?.deadline_ts || obligation.deadline_ts <= shows) return '';
   const when = fmtWhen(obligation.deadline_ts, at);
-  const date = obligation.deadline_kind === 'hard' ? ` · must be done by ${when}` : ` · due ${when}`;
-  const urgent = ['due_to_start', 'at_risk', 'behind'].includes(obligation.state) ? ' — start now' : '';
-  return `${date}${urgent}`;
+  return obligation.deadline_kind === 'hard' ? ` · must be done by ${when}` : ` · due ${when}`;
 }
 
 /** Pure: notifications to schedule for the given data. A break is never announced. Exported for tests. */
@@ -92,7 +91,7 @@ export function buildReminders(data, prefs, now = Date.now()) {
         id: stableId(it.key),
         channelId: CHANNEL,
         title: isTask ? `Up next: ${it.title}` : it.title,
-        body: `${fmtTime(it.start)}–${fmtTime(it.end)} · ${mins} min${isTask && mins >= FOCUS_MINUTES ? ' focus block' : ''}${isTask ? owedWords(owed.get(it.taskId), it.start) : ''}`,
+        body: `${fmtTime(it.start)}–${fmtTime(it.end)} · ${mins} min${isTask && mins >= FOCUS_MINUTES ? ' focus block' : ''}${isTask ? owedWords(owed.get(it.taskId), it.start, it.start - lead) : ''}`,
         schedule: { at: new Date(it.start - lead), allowWhileIdle: true },
         ...(isTask ? { actionTypeId: ACTION_TYPE } : {}),
         extra: { flow: true, kind: it.kind, taskId: it.taskId ?? null, title: it.title },
