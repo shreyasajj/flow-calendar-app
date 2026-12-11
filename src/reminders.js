@@ -6,6 +6,7 @@
 // old time.
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { patch } from '@flow/api.js';
+import { fmtWhen } from '@flow/utils.js';
 import { upcomingItems, stableId } from './upcoming.js';
 
 const PREFS_KEY = 'flow_reminders';
@@ -64,9 +65,23 @@ const fmtTime = (ts) => new Date(ts).toLocaleTimeString([], { hour: 'numeric', m
 /** Only a block this long is called a focus block. */
 const FOCUS_MINUTES = 60;
 
+/**
+ * What a task's reminder adds about its date (a server from P5 on: `today.obligations`, the first
+ * three dated tasks): " · must be done by Fri 12:00" for a hard date, " · due Fri 12:00" for a soft
+ * one, and " — start now" when its recommended start has passed or it is behind. Nothing otherwise.
+ */
+function owedWords(obligation, at) {
+  if (!obligation?.deadline_ts) return '';
+  const when = fmtWhen(obligation.deadline_ts, at);
+  const date = obligation.deadline_kind === 'hard' ? ` · must be done by ${when}` : ` · due ${when}`;
+  const urgent = ['due_to_start', 'at_risk', 'behind'].includes(obligation.state) ? ' — start now' : '';
+  return `${date}${urgent}`;
+}
+
 /** Pure: notifications to schedule for the given data. A break is never announced. Exported for tests. */
 export function buildReminders(data, prefs, now = Date.now()) {
   const lead = prefs.minutes * 60 * 1000;
+  const owed = new Map((data.today?.obligations ?? []).map((o) => [o.id, o]));
   return upcomingItems(data, { now, until: now + HORIZON_MS, includeEvents: prefs.events })
     .filter((it) => it.kind !== 'break' && it.start - lead > now + 30 * 1000)
     .slice(0, MAX_PENDING)
@@ -77,7 +92,7 @@ export function buildReminders(data, prefs, now = Date.now()) {
         id: stableId(it.key),
         channelId: CHANNEL,
         title: isTask ? `Up next: ${it.title}` : it.title,
-        body: `${fmtTime(it.start)}–${fmtTime(it.end)} · ${mins} min${isTask && mins >= FOCUS_MINUTES ? ' focus block' : ''}`,
+        body: `${fmtTime(it.start)}–${fmtTime(it.end)} · ${mins} min${isTask && mins >= FOCUS_MINUTES ? ' focus block' : ''}${isTask ? owedWords(owed.get(it.taskId), it.start) : ''}`,
         schedule: { at: new Date(it.start - lead), allowWhileIdle: true },
         ...(isTask ? { actionTypeId: ACTION_TYPE } : {}),
         extra: { flow: true, kind: it.kind, taskId: it.taskId ?? null, title: it.title },

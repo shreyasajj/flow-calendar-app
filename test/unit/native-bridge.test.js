@@ -244,6 +244,23 @@ describe('setupNative', () => {
     expect(seen).toEqual([{ modal: 'start-day' }]);
   });
 
+  it('a "What now?" launch opens Today; while running it reaches the page as a view, not a dialog', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'today' });
+    await start();
+    expect(window.location.search).toBe('?view=today');
+    expect(cap.setPlatform).not.toHaveBeenCalledWith({ launch: 'today' });
+    const onOpen = listener(cap.FlowIntent.addListener, 'open');
+    const seen = [];
+    const record = (e) => seen.push(e.detail);
+    window.addEventListener('flow:open', record);
+    onOpen({ modal: 'today' });
+    onOpen({ modal: 'task' });
+    onOpen({});
+    window.removeEventListener('flow:open', record);
+    expect(seen).toEqual([{ view: 'today' }, { modal: 'task' }]);
+    window.history.replaceState(null, '', '/');
+  });
+
   it('an unknown launch request changes nothing', async () => {
     for (const pending of [{ modal: 'calendar' }, {}, null]) {
       cap.FlowIntent.getPending.mockResolvedValue(pending);

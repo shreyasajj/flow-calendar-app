@@ -65,6 +65,7 @@ function launchUrlFor({ modal, text }) {
   if (modal === 'voice') return `/?share=${encodeURIComponent(text || '')}`;
   if (modal === 'task') return '/?new=task';
   if (modal === 'start-day') return '/?action=start-day';
+  if (modal === 'today') return '/?view=today';
   return null;
 }
 
@@ -179,8 +180,10 @@ export async function setupNative() {
     if (pending?.modal === 'start-day') setPlatform({ launch: 'start-day' });
   } catch { /* plugin missing on this build */ }
   // …and while already running.
+  // Today is a view, not a dialog: the page is asked for { view: 'today' }.
   FlowIntent.addListener('open', (detail) => {
-    if (detail?.modal) window.dispatchEvent(new CustomEvent('flow:open', { detail }));
+    if (detail?.modal === 'today') window.dispatchEvent(new CustomEvent('flow:open', { detail: { view: 'today' } }));
+    else if (detail?.modal) window.dispatchEvent(new CustomEvent('flow:open', { detail }));
   }).catch(() => {});
 
   // Android back button: close a modal first, otherwise background the app.

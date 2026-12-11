@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildReminders, getReminderPrefs, setReminderPrefs } from '../../src/reminders.js';
+import { fmtWhen } from '@flow/utils.js';
 
 const H = 60 * 60 * 1000;
 const MIN = 60 * 1000;
@@ -85,5 +86,30 @@ describe('reminder prefs', () => {
     expect(getReminderPrefs()).toEqual({ enabled: false, minutes: 15, events: false });
     localStorage.setItem('flow_reminders', '{not json');
     expect(getReminderPrefs().minutes).toBe(5);
+  });
+});
+
+describe('buildReminders and the dates owed (a server from P5 on)', () => {
+  const prefs = { enabled: true, minutes: 5, events: true };
+  const ob = (over) => ({ type: 'task', id: 'a', title: 'Deep work', deadline_ts: NOW + 26 * H, deadline_kind: 'hard', state: 'protected', ...over });
+  const at = (ts) => fmtWhen(ts, NOW + H);
+  const body = (obligations) => buildReminders({ ...data, today: { obligations } }, prefs, NOW)[0].body;
+
+  it('a task with a hard date says by when it must be done; a soft one only when it is due', () => {
+    expect(body([ob()])).toMatch(new RegExp(`focus block · must be done by ${at(NOW + 26 * H)}$`));
+    expect(body([ob({ deadline_kind: 'soft' })])).toMatch(new RegExp(`focus block · due ${at(NOW + 26 * H)}$`));
+  });
+
+  it('one that should have been started, or falls short, says to start now', () => {
+    for (const state of ['due_to_start', 'at_risk', 'behind']) expect(body([ob({ state })])).toMatch(/ — start now$/);
+    expect(body([ob({ state: 'later' })])).not.toMatch(/start now/);
+  });
+
+  it('events, tasks without a date, and an older server are as before', () => {
+    const [task, event] = buildReminders({ ...data, today: { obligations: [ob({ id: 'other' }), ob({ deadline_ts: null })] } }, prefs, NOW);
+    expect(task.body).toMatch(/focus block$/);
+    expect(event.body).not.toMatch(/must|due/);
+    expect(buildReminders({ ...data, today: { obligations: [ob({ id: 'e' })] } }, prefs, NOW)[1].body).not.toMatch(/must|due/);
+    expect(buildReminders({ ...data, today: null }, prefs, NOW)[0].body).toMatch(/focus block$/);
   });
 });
