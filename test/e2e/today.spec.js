@@ -144,7 +144,8 @@ test.describe('Today against a server from P5 on', () => {
     await expect(block).toHaveClass(/tentative/);
     await expect(block).toHaveAttribute('title', /may still move$/);
     await block.locator('.item-title').click();
-    await expect(page.locator('.why-here')).toContainText(/^Why here: .*it may still move: only the next two hours are fixed\.$/);
+    await expect(page.locator('.why-here')).toContainText(/^Why here: .*it may still move: only the next two hours are fixed\.( Here since \d{1,2}(:\d\d)? [AP]M, after a task changed\.)?$/);
+    // A server from 6a on adds when and why the block was placed; one from P5 does not.
   });
 
   test('extra hours taken from an option are added to the day, and removed from its menu', async ({ page, request }) => {
