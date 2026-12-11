@@ -10,8 +10,9 @@ import { describeAction, describeReason, describeBoundary, describeCommitment } 
  *   build does not know the kind).
  * - `until`: the next necessary transition (`next_transition`): when, what ("then leave for
  *   “Dentist”"), and whether it is firm; `{ at: null, line: null, firm: false }` when nothing comes.
- * - `valid_until`: the first of the recommendation's end and that transition; after it the glance is
- *   no longer true and must not be shown. `null` when nothing ends it.
+ * - `valid_until`: the first of the recommendation's end, that transition and the start of the next
+ *   planned block (`next_block`, a newer server); after it the glance is no longer true and must
+ *   not be shown. `null` when nothing ends it.
  * - `estimated`: the server says so, or `queued` thoughts wait on this device (the server cannot know them).
  * See the README, "What the page tells the native side".
  */
@@ -21,7 +22,7 @@ export function glanceOf(today, { queued = 0 } = {}) {
   const action = describeAction(today.next_action, now);
   const why = (today.next_action.reason ?? []).map((r) => describeReason(r, now)).find(Boolean) ?? null;
   const transition = today.next_transition ?? null;
-  const ends = [today.next_action.until, transition?.at].filter(Number.isFinite);
+  const ends = [today.next_action.until, transition?.at, today.next_block?.start_ts].filter(Number.isFinite);
   const commitment = describeCommitment(today.next_commitment, now);
   return {
     as_of: now,

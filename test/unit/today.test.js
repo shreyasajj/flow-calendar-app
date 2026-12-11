@@ -37,6 +37,11 @@ describe('glanceOf', () => {
   it('a glance is valid only until its own next change', () => {
     expect(glanceOf(today({ next_action: { ...today().next_action, until: NOW + 5 * H } })).valid_until).toBe(NOW + 3 * H);
     expect(glanceOf(today({ next_transition: null })).valid_until).toBe(NOW + H);
+    // The next planned block ends it too: "nothing until 11:00" is not true after 11:00.
+    const free = { kind: 'free', title: null, until: NOW + 5 * H, reason: [{ term: 'time_is_yours', until: NOW + 5 * H }], alternatives: [] };
+    expect(glanceOf(today({ next_action: free, next_transition: null, next_block: { block_id: 'b', task_id: 't9', title: 'Review', start_ts: NOW + 2 * H, end_ts: NOW + 3 * H } })).valid_until).toBe(NOW + 2 * H);
+    // An older server sends no next_block.
+    expect(glanceOf(today({ next_action: free, next_transition: null })).valid_until).toBe(NOW + 5 * H);
   });
 
   it('free time reads as free until; with no transition coming there is no countdown', () => {
