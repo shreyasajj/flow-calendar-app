@@ -10,7 +10,7 @@ const SERVER_PORT = 3987;
 const APP_PORT = 4187;
 const APP_ORIGIN = `http://127.0.0.1:${APP_PORT}`;
 
-export const E2E = { serverUrl: `http://127.0.0.1:${SERVER_PORT}`, password: 'e2e-password' };
+export const E2E = { serverUrl: `http://127.0.0.1:${SERVER_PORT}`, password: 'e2e-password', serverDir, appOrigin: APP_ORIGIN };
 
 export default defineConfig({
   testDir: 'test/e2e',

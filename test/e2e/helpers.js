@@ -1,4 +1,10 @@
 import { expect } from '@playwright/test';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { E2E } from '../../playwright.config.js';
 
 export { E2E };
@@ -35,10 +41,10 @@ export async function openSettings(page) {
   await (isPhone ? page.locator('.bottom-nav').getByText('Setup') : page.locator('.sidebar').getByText('Settings')).click();
 }
 
-/** Go through the real connect + sign-in flow. */
-export async function connectAndSignIn(page) {
+/** Go through the real connect + sign-in flow (to the suite's server, or the one at `serverUrl`). */
+export async function connectAndSignIn(page, serverUrl = E2E.serverUrl) {
   await page.goto('/');
-  await page.getByLabel('Server address').fill(E2E.serverUrl);
+  await page.getByLabel('Server address').fill(serverUrl);
   await page.getByRole('button', { name: 'Connect' }).click();
   await expect(page.getByText('This instance is password protected.')).toBeVisible();
   await page.getByPlaceholder('Password').fill(E2E.password);
@@ -61,4 +67,60 @@ export async function findBlock(page, title) {
   }
   await expect(block).toBeVisible();
   return block;
+}
+
+let nextPort = 3990;
+
+/**
+ * A Flow server of its own for one test, on a fresh database: for what can happen once per server
+ * (a day is started once). `serverDir` is a checkout of flow_calendar_server (default: the one the
+ * suite runs against). `upgraded`: the database is one from before P4 (schema 6, with settings
+ * saved), so this version's migration treats it as an existing one: day shape off, the offer made.
+ * Returns { url, api(path, { method, data }) → JSON of a success, fetch(path, …) → the response, stop() };
+ * call stop() when done.
+ */
+export async function startServer(request, { serverDir = E2E.serverDir, upgraded = false } = {}) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-e2e-own-'));
+  if (upgraded) {
+    const { default: Database } = await import(pathToFileURL(createRequire(path.join(serverDir, 'server/package.json')).resolve('better-sqlite3')).href);
+    const { migrate } = await import(pathToFileURL(path.join(serverDir, 'server/src/migrate.js')).href);
+    const { MIGRATIONS } = await import(pathToFileURL(path.join(serverDir, 'server/src/migrations/index.js')).href);
+    const db = new Database(path.join(dataDir, 'flow.db'));
+    migrate(db, MIGRATIONS.slice(0, 6));
+    db.prepare("INSERT INTO settings (key, value) VALUES ('app', ?)").run(JSON.stringify({ timeZone: 'UTC' }));
+    db.prepare("INSERT INTO settings (key, value) VALUES ('seeded', '1')").run(); // no sample tasks, as on a real one
+    db.close();
+  }
+  const port = nextPort++;
+  const url = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, [path.join(serverDir, 'server/src/index.js')], {
+    env: {
+      ...process.env, DATA_DIR: dataDir, HOST: '127.0.0.1', PORT: String(port), APP_PASSWORD: E2E.password,
+      CORS_ORIGINS: E2E.appOrigin, TZ: 'UTC', RATE_LIMIT_PER_MINUTE: '10000',
+    },
+    stdio: 'ignore',
+  });
+  const exited = new Promise((resolve) => child.on('exit', resolve));
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    await exited;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  };
+  try {
+    await expect.poll(async () => (await request.get(`${url}/api/health`).catch(() => null))?.ok() ?? false, { timeout: 15000 }).toBe(true);
+  } catch (e) {
+    await stop();
+    throw e;
+  }
+  let token = null;
+  const fetchApi = async (p, { method = 'GET', data } = {}) => {
+    if (!token) token = (await (await request.post(`${url}/api/auth/login`, { data: { password: E2E.password } })).json()).token;
+    return request.fetch(`${url}/api${p}`, { method, headers: { 'x-auth-token': token }, data });
+  };
+  const call = async (p, options = {}) => {
+    const res = await fetchApi(p, options);
+    expect(res.ok(), `${options.method ?? 'GET'} ${p} → ${res.status()}`).toBeTruthy();
+    return res.json();
+  };
+  return { url, api: call, fetch: fetchApi, stop };
 }
