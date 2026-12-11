@@ -9,6 +9,8 @@ import { startAppLogin, finishAppLogin } from './oidc.js';
 import { openExternal } from './updates.js';
 import { syncReminders, listenForReminderActions, cancelReminders } from './reminders.js';
 import { upcomingItems } from './upcoming.js';
+import { glanceOf } from './today.js';
+import { queuedCaptures } from '@flow/capture.js';
 
 export const isNative = Capacitor.isNativePlatform();
 
@@ -27,13 +29,17 @@ function widgetDay(info) {
   return { can_start: Boolean(info.shape?.on), started: Boolean(today.started_at), day: today.day, until: today.to };
 }
 
-/** Push the next items and the day to the home-screen widget (it drops past items itself). */
+/**
+ * Push the next items, the day and Today's glance to the home-screen widget (it drops past items
+ * itself). `today` is null with a server before P5.
+ */
 function updateWidget(data) {
   const now = Date.now();
   const items = upcomingItems(data, { now, until: now + 48 * 60 * 60 * 1000 })
     .slice(0, 20)
     .map(({ title, start, end, kind }) => ({ title, start, end, kind }));
-  return FlowWidget.update({ items, day: widgetDay(data.day) }).catch(() => {});
+  const today = glanceOf(data.today, { queued: queuedCaptures().length });
+  return FlowWidget.update({ items, day: widgetDay(data.day), today }).catch(() => {});
 }
 
 /**

@@ -65,18 +65,31 @@ onto any static HTTPS host and see [Server setup](#server-setup).
 
 Native code does not talk to the server yet; the page pushes what the native side shows. These shapes are the contract for the Java side (`WidgetPlugin.java`, `FlowIntentPlugin.java`). Fields are only ever added; a native build that does not know a field ignores it.
 
-**`FlowWidget.update(payload)`**, after every full load of the plan (`src/native.js`), and with `{ items: [] }` when signing out or switching server:
+**`FlowWidget.update(payload)`**, after every full load of the plan and every re-read of Today (`src/native.js`), and with `{ items: [] }` when signing out or switching server:
 
 ```json
 { "items": [
     { "title": "Write report", "start": 1893999600000, "end": 1894008600000, "kind": "task" },
     { "title": "Break",        "start": 1894008600000, "end": 1894011300000, "kind": "break" },
     { "title": "Dentist",      "start": 1894015800000, "end": 1894019400000, "kind": "event" } ],
-  "day": { "can_start": true, "started": false, "day": "2030-01-07", "until": 1894075200000 } }
+  "day": { "can_start": true, "started": false, "day": "2030-01-07", "until": 1894075200000 },
+  "today": {
+    "as_of": 1893999600000, "valid_until": 1894003200000, "estimated": false,
+    "next": { "kind": "task", "line": "Write report", "why": "It should have been started by 13:00." },
+    "until": { "at": 1894010400000, "line": "then leave for “Dentist”", "firm": true },
+    "commitment": { "line": "Dentist 18:00 · leave by 17:15" } } }
 ```
 
 - `items`: the next 48 hours, at most 20, in start order; `start`/`end` are epoch milliseconds. `kind` is `task`, `event` or (from a P4 server) `break`: a `recovery` row of the plan's `shape`, always titled "Break". Transitions and travel are not listed.
 - `day` (from P4): `can_start` is whether the server has day shape on; `started` whether today has been started (`started_at` of today's entry of `GET /api/day`); `day` today's date by the server's rollover (04:00); `until` when that day ends (epoch ms), so a widget can tell that what it knows is about a day that is over. With an older server, or no entry for today, it is `{ "can_start": false }`, and the signing-out payload has no `day`: absent means "cannot start".
+
+- `today` (from P5): the glance of `GET /api/today`, in the same words as the page's Today screen (`src/today.js`, `glanceOf`), or `null` with an older server. It is worked out when the page loads the plan, and again when the page re-reads Today because its answer ran out (`valid_until`); the native side never asks the server.
+  - `as_of`: the server's `now` for this answer (epoch ms). `valid_until`: the first of the end of the recommendation (`next_action.until`) and the next necessary transition (`next_transition.at`), or `null` when nothing ends it. **After that moment the glance is no longer true and the widget must not show it** (it falls back to the list).
+  - `estimated`: `true` when the server's answer is an estimate (something it cannot see: unsorted captures, an open inbox, a calendar that failed to sync, a stale plan) or thoughts are waiting on this phone, unsent.
+  - `next`: what to do now: `kind` is the server's `next_action.kind` (`task`, `event`, `prepare`, `rest`, `free`, `idle`), `line` one short line ("Write report", "Take a break until 15:00", "This time is yours until 18:30.", "Working hours until 17:00. Nothing is planned."), `why` its first reason as one sentence, or `null`. `null` as a whole when this build does not know the kind.
+  - `until`: the next necessary transition, the thing a countdown counts down to: `at` (epoch ms), `line` what happens then ("then leave for “Dentist”", "then work starts", "then start “Report” to be safe for its date"), `firm` whether it is fixed (an event, a pin, a hard date, fixed hours) rather than a soft date. `{ "at": null, "line": null, "firm": false }` when nothing comes today; `line` is `null` for a kind this build does not know.
+  - `commitment`: the next timed event as `{ "line": "Dentist 18:00 · leave by 17:15" }`, or `null`.
+  - The signing-out payload has no `today`: absent means "nothing to show".
 
 **`FlowIntent` → page.** A launch request `{ "modal": "voice", "text"? }`, `{ "modal": "task" }` or `{ "modal": "start-day" }` (from `getPending()` at launch, or the `open` event while running). At launch it becomes `/?share=…`, `/?new=task` or `/?action=start-day` (the last also sets the shared UI's `platform.launch`, so the page knows the app asked: a plain link to that address starts nothing; the PWA's "Start my day" shortcut sets it the same way); while running it is dispatched to the page as the `flow:open` event with the same object. `start-day` starts the day once the page has loaded, only when the calendar would offer "Start my day" (day shape on, today not started, online); otherwise nothing happens. Any other `modal` is ignored.
 

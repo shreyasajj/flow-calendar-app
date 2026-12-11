@@ -150,6 +150,28 @@ describe('setupNative', () => {
     expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: false, started: false, day: '2030-01-07', until: today.to });
   });
 
+  it('the widget is given the glance of Today (a server from P5 on), and null from an older server', async () => {
+    await start();
+    const now = Date.now();
+    const today = {
+      now, day: '2030-01-07', status: 'confirmed', unknowns: [], current: null,
+      next_action: { kind: 'task', task_id: 't1', title: 'Write report', until: now + H, minutes: 60, reason: [], alternatives: [] },
+      freedom: { free: false, context: 'work_hours', until: null, because: { kind: 'work_hours', at: now + 2 * H, firm: true }, caution: [], open_minutes_today: 0, flexible_minutes_today: 0 },
+      next_transition: null, next_commitment: null, obligations: [], overload: null, firm_until: now + 2 * H,
+    };
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], today });
+    const sent = cap.FlowWidget.update.mock.calls.at(-1)[0];
+    expect(Object.keys(sent)).toEqual(['items', 'day', 'today']);
+    expect(sent.today).toMatchObject({ as_of: now, valid_until: now + H, estimated: false, next: { kind: 'task', line: 'Write report', why: null }, commitment: null });
+    // A thought saved on the phone and not sent yet: the server cannot know of it.
+    localStorage.setItem('flow_capture_queue', JSON.stringify([{ key: 'k1', text: 'call mum', source: 'voice' }]));
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], today });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].today.estimated).toBe(true);
+    localStorage.removeItem('flow_capture_queue');
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], today: null });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].today).toBeNull();
+  });
+
   it('an older server tells it the day cannot be started', async () => {
     await start();
     hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], day: null });
