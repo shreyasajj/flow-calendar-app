@@ -48,7 +48,7 @@ test.describe('Today against a server from P5 on', () => {
     const answer = await server.api('/today');
     // Free only when the server says so; in fixed work hours never.
     const free = today.locator('.today-free');
-    if (answer.freedom.free) await expect(free).toContainText(/^Free (until|for the rest of the day)/);
+    if (answer.freedom.free) await expect(free).toContainText(/^Free (until|for the rest of today)/);
     else await expect(free).not.toContainText(/^Free/);
     if (answer.freedom.context === 'work_hours') await expect(free).toContainText('Working hours until');
     // One primary action at most, and everything else behind a fold.
