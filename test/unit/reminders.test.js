@@ -44,6 +44,40 @@ describe('buildReminders', () => {
   });
 });
 
+describe('buildReminders with breaks (a server from P4 on)', () => {
+  const prefs = { enabled: true, minutes: 5, events: true };
+  const shaped = {
+    tasks: [{ id: 'a', title: 'Deep work', status: 'todo' }, { id: 'b', title: 'Email', status: 'todo' }],
+    schedule: {
+      blocks: [
+        { task_id: 'a', start_ts: NOW + H, end_ts: NOW + 3.5 * H },
+        { task_id: 'b', start_ts: NOW + 4.25 * H, end_ts: NOW + 4.75 * H },
+      ],
+      shape: [{ kind: 'recovery', start_ts: NOW + 3.5 * H, end_ts: NOW + 4.25 * H, task_id: 'a' }],
+    },
+    events: [],
+  };
+
+  it('no reminder is set for a break', () => {
+    const out = buildReminders(shaped, prefs, NOW);
+    expect(out.map((n) => n.title)).toEqual(['Up next: Deep work', 'Up next: Email']);
+    expect(out.some((n) => n.extra.kind === 'break')).toBe(false);
+  });
+
+  it('the block after a break is announced as before', () => {
+    const [, after] = buildReminders(shaped, prefs, NOW);
+    expect(after.schedule.at.getTime()).toBe(NOW + 4.25 * H - 5 * MIN);
+    expect(after.actionTypeId).toBe('FLOW_BLOCK');
+    expect(after.extra).toMatchObject({ kind: 'task', taskId: 'b' });
+  });
+
+  it('a short block is not called a focus block', () => {
+    const [long, short] = buildReminders(shaped, prefs, NOW);
+    expect(long.body).toMatch(/150 min focus block$/);
+    expect(short.body).toMatch(/· 30 min$/);
+  });
+});
+
 describe('reminder prefs', () => {
   it('defaults, persists and survives corrupt storage', () => {
     expect(getReminderPrefs()).toEqual({ enabled: true, minutes: 5, events: true });

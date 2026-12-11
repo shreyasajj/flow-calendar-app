@@ -61,11 +61,14 @@ async function ensureChannel() {
 
 const fmtTime = (ts) => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
-/** Pure: notifications to schedule for the given data. Exported for tests. */
+/** Only a block this long is called a focus block. */
+const FOCUS_MINUTES = 60;
+
+/** Pure: notifications to schedule for the given data. A break is never announced. Exported for tests. */
 export function buildReminders(data, prefs, now = Date.now()) {
   const lead = prefs.minutes * 60 * 1000;
   return upcomingItems(data, { now, until: now + HORIZON_MS, includeEvents: prefs.events })
-    .filter((it) => it.start - lead > now + 30 * 1000)
+    .filter((it) => it.kind !== 'break' && it.start - lead > now + 30 * 1000)
     .slice(0, MAX_PENDING)
     .map((it) => {
       const mins = Math.round((it.end - it.start) / 60000);
@@ -74,7 +77,7 @@ export function buildReminders(data, prefs, now = Date.now()) {
         id: stableId(it.key),
         channelId: CHANNEL,
         title: isTask ? `Up next: ${it.title}` : it.title,
-        body: `${fmtTime(it.start)}–${fmtTime(it.end)} · ${mins} min${isTask ? ' focus block' : ''}`,
+        body: `${fmtTime(it.start)}–${fmtTime(it.end)} · ${mins} min${isTask && mins >= FOCUS_MINUTES ? ' focus block' : ''}`,
         schedule: { at: new Date(it.start - lead), allowWhileIdle: true },
         ...(isTask ? { actionTypeId: ACTION_TYPE } : {}),
         extra: { flow: true, kind: it.kind, taskId: it.taskId ?? null, title: it.title },
