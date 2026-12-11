@@ -16,13 +16,24 @@ export const isNative = Capacitor.isNativePlatform();
 const FlowIntent = registerPlugin('FlowIntent'); // share sheet, shortcuts, widget & tile buttons
 const FlowWidget = registerPlugin('FlowWidget'); // home-screen "Next up" widget
 
-/** Push the next items to the home-screen widget (it drops past ones itself). */
+/**
+ * What the widget needs to know about today (`data.day` is `GET /api/day` from a server from P4 on,
+ * `null` or absent before): whether the day can be started, whether it has been, and when it ends,
+ * so the widget can tell that what it knows is about a day that is over. An older widget ignores it.
+ */
+function widgetDay(info) {
+  const today = info?.days?.find((d) => d.day === info.today);
+  if (!today) return { can_start: false };
+  return { can_start: Boolean(info.shape?.on), started: Boolean(today.started_at), day: today.day, until: today.to };
+}
+
+/** Push the next items and the day to the home-screen widget (it drops past items itself). */
 function updateWidget(data) {
   const now = Date.now();
   const items = upcomingItems(data, { now, until: now + 48 * 60 * 60 * 1000 })
     .slice(0, 20)
     .map(({ title, start, end, kind }) => ({ title, start, end, kind }));
-  return FlowWidget.update({ items }).catch(() => {});
+  return FlowWidget.update({ items, day: widgetDay(data.day) }).catch(() => {});
 }
 
 /**
@@ -47,6 +58,7 @@ function forgetPlanIfSignedOut() {
 function launchUrlFor({ modal, text }) {
   if (modal === 'voice') return `/?share=${encodeURIComponent(text || '')}`;
   if (modal === 'task') return '/?new=task';
+  if (modal === 'start-day') return '/?action=start-day';
   return null;
 }
 

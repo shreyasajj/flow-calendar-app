@@ -54,11 +54,31 @@ onto any static HTTPS host and see [Server setup](#server-setup).
 | **Offline view**: shows your last synced plan when the server can't be reached, retries automatically | PWA + Android (also in the server's web UI) |
 | **Native voice capture**: Android's own speech recognition (browser speech recognition doesn't work in Android's WebView). If the server has Whisper set up, that's used instead. Works for the whole AI conversation: creating tasks and (repeating) events, changing existing events, and answering the AI's follow-up questions | Android |
 | **Reminders**: a notification N minutes before each scheduled block (and optionally each event, including every occurrence of a repeating event), with **✓ Mark done** and **Snooze 10 min** buttons. These are rebuilt whenever the app reloads the plan: when the server says something changed, and at least hourly | Android |
-| **Home-screen widget "Next up"**: your next 3 blocks, plus 🎤 and ＋ buttons | Android |
+| **Home-screen widget "Next up"**: your next 3 blocks and breaks, plus 🎤 and ＋ buttons. A break never sets off a reminder | Android |
 | **Quick-settings tile "Flow voice"** and **long-press shortcuts** (Voice add / New task) | Android |
+| **"Start my day" shortcut**: long-press the installed PWA's icon; with day shape on (a server from P4 on) it starts the day as the calendar's button does, and does nothing otherwise | Installed PWA |
 | **Share → Flow**: share text from any app (email, chat, browser) to *Add to Flow* and the AI capture opens with it filled in. The text is kept on the device the moment it arrives, so a sign-in, the "could not reach the server" retry or closing the app does not lose it: it is offered again until it is saved (closing the dialog saves it to the inbox, marked as shared) or discarded | Android + installed PWA (`share_target`) |
 | **Waiting on this device**: a thought saved while the server can't be reached is counted on the Inbox and listed under *Waiting on this device*. It is sent the next time Flow is open and can reach the server; nothing sends it while Flow is closed | PWA + Android (also in the server's web UI) |
 | **Back button** closes dialogs before leaving the app | Android |
+
+## What the page tells the native side
+
+Native code does not talk to the server yet; the page pushes what the native side shows. These shapes are the contract for the Java side (`WidgetPlugin.java`, `FlowIntentPlugin.java`). Fields are only ever added; a native build that does not know a field ignores it.
+
+**`FlowWidget.update(payload)`**, after every full load of the plan (`src/native.js`), and with `{ items: [] }` when signing out or switching server:
+
+```json
+{ "items": [
+    { "title": "Write report", "start": 1893999600000, "end": 1894008600000, "kind": "task" },
+    { "title": "Break",        "start": 1894008600000, "end": 1894011300000, "kind": "break" },
+    { "title": "Dentist",      "start": 1894015800000, "end": 1894019400000, "kind": "event" } ],
+  "day": { "can_start": true, "started": false, "day": "2030-01-07", "until": 1894075200000 } }
+```
+
+- `items`: the next 48 hours, at most 20, in start order; `start`/`end` are epoch milliseconds. `kind` is `task`, `event` or (from a P4 server) `break`: a `recovery` row of the plan's `shape`, always titled "Break". Transitions and travel are not listed.
+- `day` (from P4): `can_start` is whether the server has day shape on; `started` whether today has been started (`started_at` of today's entry of `GET /api/day`); `day` today's date by the server's rollover (04:00); `until` when that day ends (epoch ms), so a widget can tell that what it knows is about a day that is over. With an older server, or no entry for today, it is `{ "can_start": false }`, and the signing-out payload has no `day`: absent means "cannot start".
+
+**`FlowIntent` → page.** A launch request `{ "modal": "voice", "text"? }`, `{ "modal": "task" }` or `{ "modal": "start-day" }` (from `getPending()` at launch, or the `open` event while running). At launch it becomes `/?share=…`, `/?new=task` or `/?action=start-day`; while running it is dispatched to the page as the `flow:open` event with the same object. `start-day` starts the day once the page has loaded, only when the calendar would offer "Start my day" (day shape on, today not started, online); otherwise nothing happens. Any other `modal` is ignored.
 
 ## Layout
 

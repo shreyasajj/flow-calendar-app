@@ -127,10 +127,38 @@ describe('setupNative', () => {
     };
     hooks().onData(data);
     expect(cap.reminders.syncReminders).toHaveBeenCalledWith(data);
-    const { items } = cap.FlowWidget.update.mock.calls[0][0];
+    const { items, day } = cap.FlowWidget.update.mock.calls[0][0];
+    expect(day).toEqual({ can_start: false });
     expect(items).toHaveLength(20);
     expect(items[0]).toEqual({ title: 'Task 0', start: blocks[0].start_ts, end: blocks[0].end_ts, kind: 'task' });
     expect(items.every((it) => Object.keys(it).join() === 'title,start,end,kind')).toBe(true);
+  });
+
+  it('the widget is told whether the day can be started and whether it has been', async () => {
+    await start();
+    const now = Date.now();
+    const today = { day: '2030-01-07', from: now - 4 * H, to: now + 20 * H, started_at: null };
+    const tomorrow = { day: '2030-01-08', from: now + 20 * H, to: now + 44 * H, started_at: null };
+    const dayInfo = (on, started_at = null) => ({ today: '2030-01-07', shape: { on, offer: false }, days: [{ ...today, started_at }, tomorrow] });
+    const data = (day) => ({ tasks: [], schedule: { blocks: [] }, events: [], day });
+
+    hooks().onData(data(dayInfo(true)));
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: true, started: false, day: '2030-01-07', until: today.to });
+    hooks().onData(data(dayInfo(true, now - H)));
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: true, started: true, day: '2030-01-07', until: today.to });
+    hooks().onData(data(dayInfo(false)));
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: false, started: false, day: '2030-01-07', until: today.to });
+  });
+
+  it('an older server tells it the day cannot be started', async () => {
+    await start();
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], day: null });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: false });
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [] });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: false });
+    // A day list without today (it should not happen) cannot be started either.
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], day: { today: '2030-01-07', shape: { on: true }, days: [] } });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: false });
   });
 
   it('widget errors are swallowed', async () => {
@@ -164,6 +192,23 @@ describe('setupNative', () => {
     cap.FlowIntent.getPending.mockResolvedValue({ modal: 'task' });
     await start();
     expect(window.location.search).toBe('?new=task');
+  });
+
+  it('a start-day launch becomes the start-day action', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'start-day' });
+    await start();
+    expect(window.location.search).toBe('?action=start-day');
+  });
+
+  it('a start-day request while running reaches the page as flow:open', async () => {
+    await start();
+    const onOpen = listener(cap.FlowIntent.addListener, 'open');
+    const seen = [];
+    const record = (e) => seen.push(e.detail);
+    window.addEventListener('flow:open', record);
+    onOpen({ modal: 'start-day' });
+    window.removeEventListener('flow:open', record);
+    expect(seen).toEqual([{ modal: 'start-day' }]);
   });
 
   it('an unknown launch request changes nothing', async () => {
