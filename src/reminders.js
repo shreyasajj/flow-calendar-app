@@ -5,7 +5,7 @@
 // schedule the next 48h again, so a block that moved is never announced at its
 // old time.
 import { LocalNotifications } from '@capacitor/local-notifications';
-import { patch } from '@flow/api.js';
+import { patch, post } from '@flow/api.js';
 import { fmtWhen } from '@flow/utils.js';
 import { upcomingItems, stableId } from './upcoming.js';
 
@@ -16,6 +16,13 @@ const HORIZON_MS = 48 * 60 * 60 * 1000;
 const MAX_PENDING = 60; // Android caps alarms per app; stay well below it.
 const SNOOZE_MS = 10 * 60 * 1000;
 const TEST_ID = 1;
+// After "Mark done" on a reminder (a server from 6a on): one quiet notification with Undo, for two
+// minutes, that replaces itself. Its own channel is low importance: no sound, no pop-up.
+const UNDO_ID = 2;
+const QUIET_CHANNEL = 'flow-quiet';
+const UNDO_TYPE = 'FLOW_UNDO';
+const UNDO_MS = 2 * 60 * 1000;
+const UNDO_OFFLINE = 'Flow could not reach your server. Nothing was changed.';
 
 const DEFAULT_PREFS = { enabled: true, minutes: 5, events: true };
 
@@ -48,6 +55,12 @@ async function ensureChannel() {
     description: 'Heads-up before each auto-scheduled block or event',
     importance: 4,
   }).catch(() => {});
+  await LocalNotifications.createChannel({
+    id: QUIET_CHANNEL,
+    name: 'Undo after a change',
+    description: 'A quiet line to take back what was just done from a reminder',
+    importance: 2,
+  }).catch(() => {});
   await LocalNotifications.registerActionTypes({
     types: [{
       id: ACTION_TYPE,
@@ -55,6 +68,9 @@ async function ensureChannel() {
         { id: 'done', title: '✓ Mark done' },
         { id: 'snooze', title: 'Snooze 10 min' },
       ],
+    }, {
+      id: UNDO_TYPE,
+      actions: [{ id: 'undo', title: 'Undo' }],
     }],
   }).catch(() => {});
   channelReady = true;
@@ -119,8 +135,8 @@ export function syncReminders(data) {
     .then(async () => {
       await askForPermissionOnce();
       const pending = await LocalNotifications.getPending();
-      // Keep snoozes and the test notification; everything else is rebuilt.
-      const stale = pending.notifications.filter((n) => !n.extra?.snoozed && n.id !== TEST_ID);
+      // Keep snoozes, the test notification and an offer to undo; everything else is rebuilt.
+      const stale = pending.notifications.filter((n) => !n.extra?.snoozed && n.id !== TEST_ID && n.id !== UNDO_ID);
       if (stale.length) await LocalNotifications.cancel({ notifications: stale.map((n) => ({ id: n.id })) });
       const prefs = getReminderPrefs();
       if (!prefs.enabled) return;
@@ -148,13 +164,62 @@ export function cancelReminders() {
   return queue;
 }
 
+let undoTimer = null;
+/** Take the offer to undo off the phone, pending or shown. */
+function dropUndo() {
+  clearTimeout(undoTimer);
+  return Promise.all([
+    LocalNotifications.cancel({ notifications: [{ id: UNDO_ID }] }).catch(() => {}),
+    LocalNotifications.removeDeliveredNotificationsById({ ids: [UNDO_ID] }).catch(() => {}),
+  ]);
+}
+
+/** The offer to undo, or what became of it: `body` alone (a refusal) has nothing left to tap. */
+function showUndo(title, extra, { body = 'Undo takes it back.', action = true } = {}) {
+  return LocalNotifications.schedule({
+    notifications: [{
+      id: UNDO_ID, channelId: QUIET_CHANNEL, title, body, autoCancel: true, extra,
+      ...(action ? { actionTypeId: UNDO_TYPE } : {}),
+    }],
+  });
+}
+
+/**
+ * A change made from a reminder that the server can take back (`journal.undoable`, a server from 6a
+ * on): offered for two minutes in one quiet notification that replaces the last. An older server
+ * sends no journal, and nothing more is posted.
+ */
+async function offerUndo(journal) {
+  if (!journal?.undoable) return;
+  await ensureChannel();
+  await showUndo(journal.summary, { flow: true, kind: 'undo', journalId: journal.id });
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(dropUndo, UNDO_MS);
+}
+
+/** Undo on that notification: taken back, it goes and the page reloads; refused, the server's words replace its text. */
+async function undoFromNotification(notification) {
+  const extra = notification.extra;
+  try {
+    await post(`/journal/${extra.journalId}/undo`);
+    await dropUndo();
+    window.dispatchEvent(new Event('flow:refresh'));
+  } catch (e) {
+    const offline = e instanceof TypeError;
+    await showUndo(notification.title, extra, { body: offline ? UNDO_OFFLINE : e.message, action: offline }).catch(() => {});
+  }
+}
+
 /** Handles taps on the notification's action buttons. */
 export function listenForReminderActions() {
   return LocalNotifications.addListener('localNotificationActionPerformed', async ({ actionId, notification }) => {
     const extra = notification.extra || {};
-    if (actionId === 'done' && extra.taskId) {
+    if (actionId === 'undo' && extra.journalId) {
+      await undoFromNotification(notification);
+    } else if (actionId === 'done' && extra.taskId) {
+      let reply;
       try {
-        await patch(`/tasks/${extra.taskId}`, { status: 'done' });
+        reply = await patch(`/tasks/${extra.taskId}`, { status: 'done' });
       } catch {
         // Offline or signed out: say so instead of silently doing nothing.
         await ensureChannel();
@@ -170,6 +235,7 @@ export function listenForReminderActions() {
       } finally {
         window.dispatchEvent(new Event('flow:refresh'));
       }
+      await offerUndo(reply?.journal).catch(() => {});
     } else if (actionId === 'snooze') {
       await ensureChannel();
       await LocalNotifications.schedule({

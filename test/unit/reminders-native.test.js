@@ -10,8 +10,9 @@ const LN = vi.hoisted(() => ({
   createChannel: vi.fn(),
   registerActionTypes: vi.fn(),
   addListener: vi.fn(),
+  removeDeliveredNotificationsById: vi.fn(),
 }));
-const api = vi.hoisted(() => ({ patch: vi.fn() }));
+const api = vi.hoisted(() => ({ patch: vi.fn(), post: vi.fn() }));
 vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: LN }));
 vi.mock('@flow/api.js', () => api);
 
@@ -29,7 +30,7 @@ beforeEach(() => {
   LN.checkPermissions.mockResolvedValue({ display: 'granted' });
   LN.requestPermissions.mockResolvedValue({ display: 'granted' });
   LN.getPending.mockResolvedValue({ notifications: [] });
-  for (const fn of [LN.cancel, LN.schedule, LN.createChannel, LN.registerActionTypes]) fn.mockResolvedValue();
+  for (const fn of [LN.cancel, LN.schedule, LN.createChannel, LN.registerActionTypes, LN.removeDeliveredNotificationsById]) fn.mockResolvedValue();
 });
 
 /** Registers the action listener and returns a function that simulates tapping an action. */
@@ -40,8 +41,8 @@ function tapAction() {
 }
 
 describe('syncReminders — happy paths', () => {
-  it('replaces old reminders with new ones, keeping snoozes and the test notification', async () => {
-    LN.getPending.mockResolvedValue({ notifications: [{ id: 11 }, { id: 12, extra: { snoozed: true } }, { id: 1 }] });
+  it('replaces old reminders with new ones, keeping snoozes, the test notification and an offer to undo', async () => {
+    LN.getPending.mockResolvedValue({ notifications: [{ id: 11 }, { id: 12, extra: { snoozed: true } }, { id: 1 }, { id: 2, extra: { flow: true, kind: 'undo' } }] });
     await syncReminders(data());
     expect(LN.cancel).toHaveBeenCalledWith({ notifications: [{ id: 11 }] });
     const scheduled = LN.schedule.mock.calls[0][0].notifications;
@@ -97,7 +98,7 @@ describe('syncReminders — limited phones', () => {
     LN.createChannel.mockRejectedValue(new Error('not supported before Android 8'));
     LN.registerActionTypes.mockRejectedValue(new Error('not implemented'));
     await fresh.syncReminders(data());
-    expect(LN.createChannel).toHaveBeenCalledOnce();
+    expect(LN.createChannel).toHaveBeenCalledTimes(2); // reminders, and the quiet one for undo (6a)
     expect(LN.schedule).toHaveBeenCalledOnce();
   });
 
@@ -215,5 +216,89 @@ describe('cancelReminders (signing out, switching server)', () => {
     await sync;
     await cancel;
     expect(LN.schedule.mock.invocationCallOrder[0]).toBeLessThan(LN.getPending.mock.invocationCallOrder.at(-1));
+  });
+});
+
+// A1 (6a): a task marked done from its reminder can be taken back there, for two minutes.
+describe('undo after "Mark done" (a server from 6a on)', () => {
+  const taskNotification = { id: 42, title: 'Up next: Deep work', extra: { flow: true, kind: 'task', taskId: 'a', title: 'Deep work' } };
+  const journal = { id: 'j1', summary: '‘Deep work’ marked done', undoable: true };
+  const undoNotification = { id: 2, title: journal.summary, extra: { flow: true, kind: 'undo', journalId: 'j1' } };
+
+  it('marking done from a reminder offers undo for two minutes, quietly, in one notification that replaces itself', async () => {
+    vi.useFakeTimers();
+    api.patch.mockResolvedValue({ task: {}, journal });
+    await tapAction()('done', taskNotification);
+    const [n] = LN.schedule.mock.calls.at(-1)[0].notifications;
+    expect(n).toMatchObject({ id: 2, channelId: 'flow-quiet', title: '‘Deep work’ marked done', actionTypeId: 'FLOW_UNDO', extra: { flow: true, kind: 'undo', journalId: 'j1' } });
+    expect(n.schedule).toBeUndefined(); // shown now
+    // A second mark done replaces it: one notification, and only the newest one's two minutes count.
+    vi.advanceTimersByTime(60 * 1000);
+    await tapAction()('done', taskNotification);
+    vi.advanceTimersByTime(90 * 1000);
+    expect(LN.removeDeliveredNotificationsById).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(30 * 1000);
+    expect(LN.cancel).toHaveBeenCalledWith({ notifications: [{ id: 2 }] });
+    expect(LN.removeDeliveredNotificationsById).toHaveBeenCalledWith({ ids: [2] });
+    vi.useRealTimers();
+  });
+
+  it('the offer has a quiet channel of its own, and Undo is its one action', async () => {
+    vi.resetModules(); // a fresh module, so the channels are set up again
+    const fresh = await import('../../src/reminders.js');
+    await fresh.syncReminders(data());
+    expect(LN.createChannel).toHaveBeenCalledWith(expect.objectContaining({ id: 'flow-quiet', importance: 2 }));
+    expect(LN.registerActionTypes.mock.calls[0][0].types).toContainEqual({ id: 'FLOW_UNDO', actions: [{ id: 'undo', title: 'Undo' }] });
+  });
+
+  it('undo takes it back, the notification goes and the page reloads', async () => {
+    api.post.mockResolvedValue({ ok: true, journal: { id: 'j2', undoable: false }, undone: { id: 'j1' }, notes: [], schedule: {} });
+    const refreshed = vi.fn();
+    window.addEventListener('flow:refresh', refreshed, { once: true });
+    await tapAction()('undo', undoNotification);
+    expect(api.post).toHaveBeenCalledWith('/journal/j1/undo');
+    expect(LN.removeDeliveredNotificationsById).toHaveBeenCalledWith({ ids: [2] });
+    expect(LN.schedule).not.toHaveBeenCalled();
+    expect(refreshed).toHaveBeenCalled();
+  });
+
+  it('a refusal is said in the same notification, in the server\'s words, with nothing more to tap', async () => {
+    const error = 'Not taken back: ‘Deep work’ was changed after it. Nothing was changed.';
+    api.post.mockRejectedValue(Object.assign(new Error(error), { status: 409, code: 'moved_on' }));
+    await tapAction()('undo', undoNotification);
+    const [n] = LN.schedule.mock.calls.at(-1)[0].notifications;
+    expect(n).toMatchObject({ id: 2, channelId: 'flow-quiet', title: '‘Deep work’ marked done', body: error });
+    expect(n.actionTypeId).toBeUndefined();
+  });
+
+  it('offline says so, as before, and Undo stays to try again', async () => {
+    api.post.mockRejectedValue(new TypeError('Failed to fetch'));
+    await tapAction()('undo', undoNotification);
+    const [n] = LN.schedule.mock.calls.at(-1)[0].notifications;
+    expect(n).toMatchObject({ id: 2, body: 'Flow could not reach your server. Nothing was changed.', actionTypeId: 'FLOW_UNDO', extra: undoNotification.extra });
+  });
+
+  it('an older server (no journal in the reply) posts nothing more; a change that cannot be undone neither', async () => {
+    api.patch.mockResolvedValue({ task: {} });
+    await tapAction()('done', taskNotification);
+    api.patch.mockResolvedValue({ task: {}, journal: { ...journal, undoable: false } });
+    await tapAction()('done', taskNotification);
+    api.patch.mockResolvedValue(undefined);
+    await tapAction()('done', taskNotification);
+    expect(LN.schedule).not.toHaveBeenCalled();
+  });
+
+  it('if the offer cannot be shown, the task is still done and the page still reloads', async () => {
+    api.patch.mockResolvedValue({ task: {}, journal });
+    LN.schedule.mockRejectedValue(new Error('notifications blocked'));
+    const refreshed = vi.fn();
+    window.addEventListener('flow:refresh', refreshed, { once: true });
+    await expect(tapAction()('done', taskNotification)).resolves.toBeUndefined();
+    expect(refreshed).toHaveBeenCalled();
+  });
+
+  it('undo on a notification without its line does nothing', async () => {
+    await tapAction()('undo', { id: 2, extra: { flow: true, kind: 'undo' } });
+    expect(api.post).not.toHaveBeenCalled();
   });
 });
