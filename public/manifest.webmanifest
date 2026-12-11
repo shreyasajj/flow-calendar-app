@@ -21,6 +21,7 @@
   "shortcuts": [
     { "name": "What now?", "short_name": "What now?", "url": "/?view=today", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
     { "name": "Voice add", "short_name": "Voice", "url": "/?share=", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Start my day", "short_name": "Start day", "url": "/?action=start-day", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "Start my day", "short_name": "Start day", "url": "/?action=start-day", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Reset my day", "short_name": "Reset day", "url": "/?action=reset-day", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }

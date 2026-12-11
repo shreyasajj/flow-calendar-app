@@ -1,5 +1,7 @@
 // setupNative() and the native speech bridge, with every Capacitor plugin faked.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const cap = vi.hoisted(() => ({
   native: true,
@@ -231,6 +233,42 @@ describe('setupNative', () => {
     window.history.replaceState(null, '', '/?new=task');
     await start({ native: false });
     expect(cap.setPlatform).not.toHaveBeenCalled();
+  });
+
+  it('a reset launch marks itself for the page, as start-day does (6a)', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'reset-day' });
+    await start();
+    expect(window.location.search).toBe('?action=reset-day');
+    expect(cap.setPlatform).toHaveBeenCalledWith({ launch: 'reset-day' });
+  });
+
+  it('the PWA "Reset my day" shortcut marks itself the same way; an unknown launch is still ignored', async () => {
+    const manifest = JSON.parse(fs.readFileSync(path.resolve('public/manifest.webmanifest'), 'utf8'));
+    const shortcut = manifest.shortcuts.find((s) => s.name === 'Reset my day');
+    expect(shortcut.url).toBe('/?action=reset-day');
+    window.history.replaceState(null, '', shortcut.url);
+    await start({ native: false });
+    expect(cap.setPlatform).toHaveBeenCalledWith({ launch: 'reset-day' });
+    vi.clearAllMocks();
+    window.history.replaceState(null, '', '/?action=wipe-everything');
+    await start({ native: false });
+    expect(cap.setPlatform).not.toHaveBeenCalled();
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'wipe-everything' });
+    window.history.replaceState(null, '', '/');
+    await start();
+    expect(window.location.search).toBe('');
+    expect(cap.setPlatform).not.toHaveBeenCalledWith({ launch: 'wipe-everything' });
+  });
+
+  it('a reset request while running reaches the page as flow:open', async () => {
+    await start();
+    const onOpen = listener(cap.FlowIntent.addListener, 'open');
+    const seen = [];
+    const record = (e) => seen.push(e.detail);
+    window.addEventListener('flow:open', record);
+    onOpen({ modal: 'reset-day' });
+    window.removeEventListener('flow:open', record);
+    expect(seen).toEqual([{ modal: 'reset-day' }]);
   });
 
   it('a start-day request while running reaches the page as flow:open', async () => {

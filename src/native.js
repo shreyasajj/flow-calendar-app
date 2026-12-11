@@ -60,11 +60,15 @@ function forgetPlanIfSignedOut() {
   if (localStorage.getItem('flow_server_url') && !localStorage.getItem('flow_snapshot')) forgetPlan();
 }
 
+/** Launches the shared UI acts on only when the app itself asked (platform.launch). */
+const LAUNCHES = ['start-day', 'reset-day'];
+
 /** Turn a native "open" request into URL params (at launch) the shared UI understands. */
 function launchUrlFor({ modal, text }) {
   if (modal === 'voice') return `/?share=${encodeURIComponent(text || '')}`;
   if (modal === 'task') return '/?new=task';
   if (modal === 'start-day') return '/?action=start-day';
+  if (modal === 'reset-day') return '/?action=reset-day';
   if (modal === 'today') return '/?view=today';
   return null;
 }
@@ -140,9 +144,11 @@ function closeTopModal() {
 }
 
 export async function setupNative() {
-  // The PWA's "Start my day" shortcut opens /?action=start-day: the app's own launch, so the shared
-  // UI may act on it (a link to the server's own pages never does).
-  if (!isNative && new URLSearchParams(window.location.search).get('action') === 'start-day') setPlatform({ launch: 'start-day' });
+  // The PWA's "Start my day" and "Reset my day" shortcuts open /?action=start-day and
+  // /?action=reset-day: the app's own launch, so the shared UI may act on it (a link to the server's
+  // own pages never does).
+  const action = new URLSearchParams(window.location.search).get('action');
+  if (!isNative && LAUNCHES.includes(action)) setPlatform({ launch: action });
   if (!isNative) return;
 
   setPlatform({
@@ -177,7 +183,7 @@ export async function setupNative() {
     const pending = await FlowIntent.getPending();
     const url = pending?.modal && launchUrlFor(pending);
     if (url) window.history.replaceState(null, '', url);
-    if (pending?.modal === 'start-day') setPlatform({ launch: 'start-day' });
+    if (LAUNCHES.includes(pending?.modal)) setPlatform({ launch: pending.modal });
   } catch { /* plugin missing on this build */ }
   // …and while already running.
   // Today is a view, not a dialog: the page is asked for { view: 'today' }.
