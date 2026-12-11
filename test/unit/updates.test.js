@@ -93,6 +93,50 @@ describe('versions', () => {
   });
 });
 
+describe('the build number in the release notes', () => {
+  const notes = (...lines) => ['## Install on Android', '', 'Built from abc.', '', ...lines].join('\n');
+
+  it('the build number is read from the release notes', async () => {
+    github(release({ body: notes('flow-build: 41', 'flow-server: 0123abc') }));
+    const { latestRelease } = await load();
+    expect((await latestRelease()).build).toBe(41);
+  });
+
+  it('a release without the line falls back to the tag', async () => {
+    github(release({ body: notes() }));
+    const { latestRelease } = await load();
+    expect((await latestRelease()).build).toBe(9);
+  });
+
+  it('a semantic tag with the line still updates', async () => {
+    cap.App.getInfo.mockResolvedValue({ build: '56', version: '1.0.56' });
+    github(release({ tag_name: 'v1.4.0', name: 'Flow 1.4.0', body: notes('flow-build: 57', 'flow-server: 0123abc') }));
+    const { findUpdate } = await load();
+    expect(await findUpdate()).toMatchObject({ build: 57, name: 'Flow 1.4.0' });
+  });
+
+  it('a semantic tag without the line is not an update (why the line exists)', async () => {
+    cap.App.getInfo.mockResolvedValue({ build: '56', version: '1.0.56' });
+    github(release({ tag_name: 'v1.4.0', body: notes() }));
+    const { findUpdate } = await load();
+    expect(await findUpdate()).toBeNull();
+  });
+
+  it('a malformed line is ignored', async () => {
+    for (const line of ['flow-build: soon', 'flow-build:', 'flow-build: 12a', 'see flow-build: 99 below', 'flow-build: -3']) {
+      github(release({ body: notes(line) }));
+      const { latestRelease } = await load();
+      expect((await latestRelease()).build).toBe(9);
+    }
+  });
+
+  it('notes written on Windows are read too', async () => {
+    github(release({ body: 'Built from abc.\r\nflow-build: 41\r\nflow-server: 0123abc\r\n' }));
+    const { latestRelease } = await load();
+    expect((await latestRelease()).build).toBe(41);
+  });
+});
+
 describe('autoInstall', () => {
   const update = { build: 9, apk: 'https://example.test/flow-android.apk' };
 

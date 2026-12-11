@@ -1,5 +1,6 @@
-// Self-update for the Android app. Every master build is a GitHub release
-// tagged v1.0.<build>, where <build> is also the APK's versionCode. The app
+// Self-update for the Android app. Every master build is a GitHub release whose
+// notes end with "flow-build: <build>", where <build> is the APK's versionCode;
+// releases from before that line are tagged v1.0.<build>. The app
 // looks for a newer release when it starts, when it comes back to the front
 // and every few hours. If it may, it downloads and installs the update itself
 // (the native side refuses any APK not signed with Flow's key); otherwise it
@@ -26,6 +27,12 @@ export function buildFromTag(tag) {
   return m ? Number(m[1]) : null;
 }
 
+/** The build number from a "flow-build: N" line of the release notes; null without one. */
+export function buildFromNotes(body) {
+  const m = /^flow-build: (\d+)\r?$/m.exec(String(body ?? ''));
+  return m ? Number(m[1]) : null;
+}
+
 /** The newest release on GitHub: { build, name, page, apk }. */
 export async function latestRelease() {
   const res = await fetch(LATEST_API, { headers: { Accept: 'application/vnd.github+json' } });
@@ -33,7 +40,8 @@ export async function latestRelease() {
   const r = await res.json();
   const apk = (r.assets || []).find((a) => a.name === 'flow-android.apk');
   return {
-    build: buildFromTag(r.tag_name),
+    // The notes say it whatever the tag looks like; older releases only have it in the tag.
+    build: buildFromNotes(r.body) ?? buildFromTag(r.tag_name),
     name: r.name || r.tag_name,
     page: r.html_url || RELEASES_URL,
     apk: apk?.browser_download_url ?? null,

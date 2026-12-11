@@ -50,11 +50,16 @@ jobs:
     runs-on: ubuntu-latest
     env:
       REPORTS: ${{ github.workspace }}/reports
+    outputs:
+      server_sha: ${{ steps.server.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with: { path: flow_calendar_app }
       - uses: actions/checkout@v7
         with: { repository: '${{ env.SERVER_REPO }}', ref: '${{ env.SERVER_REF }}', path: flow_calendar_server }
+      - name: Record the server commit under test
+        id: server
+        run: echo "sha=$(git -C flow_calendar_server rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -289,3 +294,33 @@ jobs:
         run: |
           echo "::error::Coverage is below the thresholds in .github/ci-report.json — see the report above."
           exit 1
+
+  # Nightly: when the server's master has changed since the latest release was built, and every
+  # suite above passed against it, cut a build of the app from exactly that server commit. So a
+  # server merge reaches the phone within a day without anyone pushing to this repository.
+  release-when-server-changed:
+    name: release when the server changed
+    if: github.event_name == 'schedule'
+    needs: [lint, test, e2e, android, audit, dependency-review, codeql, report]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Compare with the latest release, and start a build if the server changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SERVER_SHA: ${{ needs.test.outputs.server_sha }}
+        run: |
+          changed=$(node .github/scripts/server-changed.mjs "$SERVER_SHA" "$REPO")
+          echo "Server $SERVER_SHA differs from the latest release: $changed"
+          if [ "$changed" = "true" ]; then
+            gh workflow run release.yml --repo "$REPO" --ref master -f server_ref="$SERVER_SHA"
+          fi

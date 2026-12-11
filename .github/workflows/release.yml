@@ -7,11 +7,19 @@ name: Build
 # (secrets FLOW_KEYSTORE_BASE64, FLOW_KEYSTORE_PASSWORD, FLOW_KEY_ALIAS,
 # FLOW_KEY_PASSWORD): installed apps update themselves only to builds signed
 # with the same key, so a release without it would strand every user. The
-# release tag v1.0.<run number> is how the app spots a newer build.
+# release notes end with two machine-readable lines: "flow-build: <run number>"
+# (the APK's versionCode, which is how the app spots a newer build whatever the
+# tag looks like) and "flow-server: <commit>" (the server commit whose shared UI
+# was compiled in, which the nightly CI run compares to decide whether a new
+# build is needed).
 on:
   push:
     branches: [master]
-  workflow_dispatch: # also triggered by automerge.yml after a bot merge
+  workflow_dispatch: # also triggered by automerge.yml after a bot merge, and by ci.yml when the server changed
+    inputs:
+      server_ref:
+        description: Server branch, tag or commit to compile the shared UI from
+        default: master
 
 permissions:
   contents: write
@@ -36,7 +44,10 @@ jobs:
       - uses: actions/checkout@v7
         with: { path: flow_calendar_app, ref: master }
       - uses: actions/checkout@v7
-        with: { repository: shreyasajj/flow-calander, ref: master, path: flow_calendar_server }
+        with: { repository: shreyasajj/flow-calander, ref: '${{ inputs.server_ref || ''master'' }}', path: flow_calendar_server }
+      - name: Record the server commit
+        id: server
+        run: echo "sha=$(git -C flow_calendar_server rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -90,6 +101,9 @@ jobs:
             Unzip `flow-pwa.zip` onto any static web host with HTTPS, and add that site's address to the server's `CORS_ORIGINS`. The server's built-in web UI already works as a PWA, so most people don't need this.
 
             Built from ${{ github.sha }} · release-signed.
+
+            flow-build: ${{ github.run_number }}
+            flow-server: ${{ steps.server.outputs.sha }}
           files: |
             flow_calendar_app/flow-android.apk
             flow_calendar_app/flow-pwa.zip
