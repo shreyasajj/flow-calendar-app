@@ -15,7 +15,9 @@ then signs in with the server's `APP_PASSWORD` if it has one. Signing in returns
 on this device; **Switch server / sign out** in Settings, or connecting to another server from the connect
 screen, also ends that session on the old server. That is best
 effort: if the server can't be reached within three seconds, or is too old to know sign-out, the app
-forgets the token all the same.
+forgets the token all the same. On Android, signing out or switching server also empties the widget and
+cancels every pending reminder, so the old plan does not stay on the phone; so does the shared UI's own
+**Sign out**, the next time the app starts or is left. A session that merely expired keeps both.
 
 ## Install
 
@@ -54,7 +56,8 @@ onto any static HTTPS host and see [Server setup](#server-setup).
 | **Reminders**: a notification N minutes before each scheduled block (and optionally each event, including every occurrence of a repeating event), with **✓ Mark done** and **Snooze 10 min** buttons. These are rebuilt whenever the app reloads the plan: when the server says something changed, and at least hourly | Android |
 | **Home-screen widget "Next up"**: your next 3 blocks, plus 🎤 and ＋ buttons | Android |
 | **Quick-settings tile "Flow voice"** and **long-press shortcuts** (Voice add / New task) | Android |
-| **Share → Flow**: share text from any app (email, chat, browser) to *Add to Flow* and the AI capture opens with it filled in | Android + installed PWA (`share_target`) |
+| **Share → Flow**: share text from any app (email, chat, browser) to *Add to Flow* and the AI capture opens with it filled in. The text is kept on the device the moment it arrives, so a sign-in, the "could not reach the server" retry or closing the app does not lose it: it is offered again until it is saved (closing the dialog saves it to the inbox, marked as shared) or discarded | Android + installed PWA (`share_target`) |
+| **Waiting on this device**: a thought saved while the server can't be reached is counted on the Inbox and listed under *Waiting on this device*. It is sent the next time Flow is open and can reach the server; nothing sends it while Flow is closed | PWA + Android (also in the server's web UI) |
 | **Back button** closes dialogs before leaving the app | Android |
 
 ## Layout
@@ -171,8 +174,9 @@ from the internet, use HTTPS.
 | Command | Kind | What it runs |
 |---|---|---|
 | `npm run lint` | Lint | ESLint (recommended rules + React's rules of hooks) on the app's code and tests |
+| `node --test '.github/scripts/*.test.mjs'` | Unit | The CI report script and the nightly "has the server changed since the last build" check |
 | `npm test` | Unit + component: **happy and unhappy paths** | Reminder scheduling and its Android plugin calls (permission denied, plugin errors, "Mark done" while offline), widget data, URL handling, the connect screen (timeouts, server errors, not-a-Flow-server), and the settings screen in the browser and on Android |
-| `npx playwright test` | End-to-end integration: **happy paths only** | A real `flow_calendar_server` with a fresh database, the built PWA served from another origin (so CORS is real), and Chromium in desktop and Pixel 7 layouts: connect, sign in, create and complete tasks, share target, switch servers, sign out (the old session is refused), and a Home Assistant token created in Settings (accepted for captures, refused elsewhere, dead once revoked) |
+| `npx playwright test` | End-to-end integration: **happy paths only** | A real `flow_calendar_server` with a fresh database, the built PWA served from another origin (so CORS is real), and Chromium in desktop and Pixel 7 layouts: connect, sign in, create and complete tasks, share target, switch servers, sign out (the old session is refused), a Home Assistant token created in Settings (accepted for captures, refused elsewhere, dead once revoked), text shared while signed out reaching the inbox exactly once after signing in, and a thought saved while the server is unreachable shown as waiting and then sent once |
 | `cd android && ./gradlew testDebugUnitTest jacocoTestReport lintDebug` | Unit: **happy and unhappy paths** | JVM tests with Robolectric: share-sheet text and launcher shortcuts, the home-screen widget, the quick-settings tile on Android 13 and 14, plus coverage (JaCoCo) and Android lint |
 | `cd android && ./gradlew connectedDebugAndroidTest` | Instrumented | Tests on a connected phone or emulator (real Intents and URIs) |
 
@@ -197,7 +201,8 @@ Every PR gets a **CI report comment**, updated on each push, with every check, l
   - `audit` (npm audit) and `dependency-review`
   - `codeql` for JavaScript, Java/Kotlin and workflow files; fails on open high or critical alerts
 - CI checks out `flow_calendar_server` next to the app. A nightly CI run catches breakage caused by server-side UI changes.
-- **Build on every merge to `master`:** a [GitHub Release](https://github.com/shreyasajj/flow-calendar-app/releases) `v1.0.N` with the APK (`flow-android.apk`), a zip of the PWA (`flow-pwa.zip`) and install steps. The APK is release-signed if the `FLOW_KEYSTORE_BASE64`, `FLOW_KEYSTORE_PASSWORD`, `FLOW_KEY_ALIAS` and `FLOW_KEY_PASSWORD` secrets are set, and debug-signed otherwise.
+- **Build when the server changes:** the nightly CI run, once every required job has passed against the server's `master`, compares that server commit with the `flow-server:` line of the latest release and, when they differ (or the line is missing), starts a build from exactly that commit. So a server merge reaches the phone within a day without a push here. (`.github/scripts/server-changed.mjs`, tested by the `lint` job.)
+- **Build on every merge to `master`:** a [GitHub Release](https://github.com/shreyasajj/flow-calendar-app/releases) `v1.0.N` with the APK (`flow-android.apk`), a zip of the PWA (`flow-pwa.zip`) and install steps. The notes end with `flow-build: N` (the APK's version code, which the installed app compares with its own, whatever the tag looks like) and `flow-server: <commit>` (the server commit compiled in). A build can be started by hand from any server ref (`server_ref`). The APK is release-signed if the `FLOW_KEYSTORE_BASE64`, `FLOW_KEYSTORE_PASSWORD`, `FLOW_KEY_ALIAS` and `FLOW_KEY_PASSWORD` secrets are set, and debug-signed otherwise.
 - **Emulator tests** (`android-device.yml`) run the instrumented tests on an Android emulator. This isn't a required check because emulators are slow to start.
 - **Dependabot** (npm, Gradle, Actions): PRs that pass CI are merged automatically, followed by a build. **Auto-fix** runs nightly: it opens `npm audit fix` PRs, and fixes CodeQL alerts with Claude when the `ANTHROPIC_API_KEY` secret is set.
 
