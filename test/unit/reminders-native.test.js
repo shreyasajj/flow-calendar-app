@@ -303,9 +303,32 @@ describe('undo after "Mark done" (a server from 6a on)', () => {
   });
 });
 
-describe('the session notification (a server from 6b on)', () => {
+describe('Start from a reminder, and the session notification (a server from 6b on)', () => {
+  const taskNotification = { id: 42, title: 'Up next: Deep work', extra: { flow: true, kind: 'task', taskId: 'a', title: 'Deep work' } };
   const can = { undo: true, reset: true, take: true, focus: true };
   const session = { id: 's1', task_id: 'a', title: 'Deep work', state: 'running', pause_kind: null, started_at: Date.now(), until: Date.now() + H, paused_at: null, active_minutes: 0, step_minutes: 30, held: true };
+
+  it('Start starts that task and the page reads the plan again; no offer to undo follows', async () => {
+    api.post.mockResolvedValue({ session, journal: { id: 'j1', summary: 'Started', undoable: true } });
+    const refreshed = vi.fn();
+    window.addEventListener('flow:refresh', refreshed, { once: true });
+    await tapAction()('start', taskNotification);
+    expect(api.post).toHaveBeenCalledWith('/focus/start', { task_id: 'a' });
+    expect(refreshed).toHaveBeenCalled();
+    expect(LN.schedule).not.toHaveBeenCalled();
+  });
+
+  it('offline says so; a refusal says the server\'s words; a reminder without a title still names a task', async () => {
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await tapAction()('start', taskNotification);
+    expect(LN.schedule.mock.calls[0][0].notifications[0]).toMatchObject({ title: 'Couldn\'t start “Deep work”', body: 'Flow could not reach your server. Open Flow to try again.' });
+    api.post.mockRejectedValueOnce(Object.assign(new Error('That task is done'), { status: 409 }));
+    await tapAction()('start', { id: 43, extra: { flow: true, kind: 'task', taskId: 'a' } });
+    expect(LN.schedule.mock.calls[1][0].notifications[0]).toMatchObject({ title: 'Couldn\'t start “task”', body: 'That task is done' });
+    LN.schedule.mockRejectedValueOnce(new Error('no plugin'));
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await tapAction()('start', taskNotification);
+  });
 
   it('a sync on a server with sessions posts the session notification, keeps it from being cancelled, and registers its buttons', async () => {
     LN.getPending.mockResolvedValue({ notifications: [{ id: 3, extra: { flow: true, kind: 'session' } }, { id: 11 }] });
@@ -315,12 +338,13 @@ describe('the session notification (a server from 6b on)', () => {
     expect(posted.find((n) => n.id === 3)).toMatchObject({ channelId: 'flow-quiet', ongoing: true, actionTypeId: 'FLOW_SESSION' });
   });
 
-  it('the buttons of the session are registered with the others', async () => {
+  it('the buttons of Start and of the session are registered with the others', async () => {
     vi.resetModules(); // a fresh module, so the action types are registered again
     const fresh = await import('../../src/reminders.js');
     await fresh.syncReminders(data());
     const types = LN.registerActionTypes.mock.calls[0][0].types;
-    expect(types.map((t) => t.id)).toEqual(['FLOW_BLOCK', 'FLOW_UNDO', 'FLOW_SESSION', 'FLOW_SESSION_PAUSED', 'FLOW_SESSION_FITS']);
+    expect(types.map((t) => t.id)).toEqual(['FLOW_BLOCK', 'FLOW_BLOCK_START', 'FLOW_UNDO', 'FLOW_SESSION', 'FLOW_SESSION_PAUSED', 'FLOW_SESSION_FITS']);
+    expect(types[1].actions.map((a) => a.title)).toEqual(['Start', '✓ Mark done', 'Snooze 10 min']);
   });
 
   it('with reminders turned off the session notification is still posted; without permission it is not', async () => {

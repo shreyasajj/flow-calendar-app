@@ -13,6 +13,8 @@ import { SESSION_ID, SESSION_TYPES, syncSession, sessionAction } from './session
 const PREFS_KEY = 'flow_reminders';
 const CHANNEL = 'flow-reminders';
 const ACTION_TYPE = 'FLOW_BLOCK';
+// A task's reminder on a server with focus sessions (6b): Start comes first.
+const START_TYPE = 'FLOW_BLOCK_START';
 const HORIZON_MS = 48 * 60 * 60 * 1000;
 const MAX_PENDING = 60; // Android caps alarms per app; stay well below it.
 const SNOOZE_MS = 10 * 60 * 1000;
@@ -70,6 +72,13 @@ async function ensureChannel() {
         { id: 'snooze', title: 'Snooze 10 min' },
       ],
     }, {
+      id: START_TYPE,
+      actions: [
+        { id: 'start', title: 'Start' },
+        { id: 'done', title: '✓ Mark done' },
+        { id: 'snooze', title: 'Snooze 10 min' },
+      ],
+    }, {
       id: UNDO_TYPE,
       actions: [{ id: 'undo', title: 'Undo' }],
     }, ...SESSION_TYPES],
@@ -107,11 +116,13 @@ function insideSession(it, today) {
 
 /**
  * Pure: notifications to schedule for the given data. A break is never announced, nor a task's
- * block inside a running focus session. Exported for tests.
+ * block inside a running focus session. On a server with sessions a task's reminder offers Start
+ * first. Exported for tests.
  */
 export function buildReminders(data, prefs, now = Date.now()) {
   const lead = prefs.minutes * 60 * 1000;
   const owed = new Map((data.today?.obligations ?? []).map((o) => [o.id, o]));
+  const taskType = data.today?.can?.focus === true ? START_TYPE : ACTION_TYPE;
   return upcomingItems(data, { now, until: now + HORIZON_MS, includeEvents: prefs.events })
     .filter((it) => it.kind !== 'break' && it.start - lead > now + 30 * 1000 && !insideSession(it, data.today))
     .slice(0, MAX_PENDING)
@@ -124,7 +135,7 @@ export function buildReminders(data, prefs, now = Date.now()) {
         title: isTask ? `Up next: ${it.title}` : it.title,
         body: `${fmtTime(it.start)}–${fmtTime(it.end)} · ${mins} min${isTask && mins >= FOCUS_MINUTES ? ' focus block' : ''}${isTask ? owedWords(owed.get(it.taskId), it.start, it.start - lead) : ''}`,
         schedule: { at: new Date(it.start - lead), allowWhileIdle: true },
-        ...(isTask ? { actionTypeId: ACTION_TYPE } : {}),
+        ...(isTask ? { actionTypeId: taskType } : {}),
         extra: { flow: true, kind: it.kind, taskId: it.taskId ?? null, title: it.title },
       };
     });
@@ -239,6 +250,25 @@ export function listenForReminderActions() {
     if (await sessionAction(actionId, notification, { ready: ensureChannel, channelId: QUIET_CHANNEL, offerUndo })) return;
     if (actionId === 'undo' && extra.journalId) {
       await undoFromNotification(notification);
+    } else if (actionId === 'start' && extra.taskId) {
+      // Start (6b): the session's own notification takes over once the page has read the plan
+      // again; no offer to undo (the session's notification is the control).
+      try {
+        await post('/focus/start', { task_id: extra.taskId });
+      } catch (e) {
+        await ensureChannel();
+        await LocalNotifications.schedule({
+          notifications: [{
+            id: stableId(`start-failed:${extra.taskId}:${Date.now()}`),
+            channelId: CHANNEL,
+            title: `Couldn't start “${extra.title || 'task'}”`,
+            body: e instanceof TypeError ? 'Flow could not reach your server. Open Flow to try again.' : e.message,
+            schedule: { at: new Date(Date.now() + 1000) },
+          }],
+        }).catch(() => {});
+      } finally {
+        window.dispatchEvent(new Event('flow:refresh'));
+      }
     } else if (actionId === 'done' && extra.taskId) {
       let reply;
       try {

@@ -162,4 +162,11 @@ describe('buildReminders and a focus session (a server from 6b on)', () => {
     expect(titles(withSession({ ...running, state: 'paused', pause_kind: 'interruption', until: null }))).toEqual(all);
     expect(titles(withSession(running, { can: { undo: true } }))).toEqual(all);
   });
+
+  it('a task reminder offers Start, Mark done and Snooze on a server with sessions, and the two it had on an older one', () => {
+    const [first] = buildReminders(withSession(null), { enabled: true, minutes: 5, events: true }, NOW);
+    expect(first.actionTypeId).toBe('FLOW_BLOCK_START');
+    const [older] = buildReminders(withSession(null, { can: { undo: true } }), { enabled: true, minutes: 5, events: true }, NOW);
+    expect(older.actionTypeId).toBe('FLOW_BLOCK');
+  });
 });
