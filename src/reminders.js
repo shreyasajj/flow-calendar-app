@@ -8,6 +8,7 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { patch, post } from '@flow/api.js';
 import { fmtWhen } from '@flow/utils.js';
 import { upcomingItems, stableId } from './upcoming.js';
+import { SESSION_ID, SESSION_TYPES, syncSession, sessionAction } from './session.js';
 
 const PREFS_KEY = 'flow_reminders';
 const CHANNEL = 'flow-reminders';
@@ -71,7 +72,7 @@ async function ensureChannel() {
     }, {
       id: UNDO_TYPE,
       actions: [{ id: 'undo', title: 'Undo' }],
-    }],
+    }, ...SESSION_TYPES],
   }).catch(() => {});
   channelReady = true;
 }
@@ -93,12 +94,26 @@ function owedWords(obligation, at, shows) {
   return obligation.deadline_kind === 'hard' ? ` · must be done by ${when}` : ` · due ${when}`;
 }
 
-/** Pure: notifications to schedule for the given data. A break is never announced. Exported for tests. */
+/**
+ * Whether a task's block is inside a focus session that holds its time (a server from 6b on): its
+ * "Up next" would be true to the plan and wrong for the owner, who is still working. Events are
+ * still announced.
+ */
+function insideSession(it, today) {
+  const s = today?.can?.focus === true ? today.session : null;
+  if (!s || it.kind !== 'task' || s.until == null) return false;
+  return it.taskId === s.task_id || it.start < s.until;
+}
+
+/**
+ * Pure: notifications to schedule for the given data. A break is never announced, nor a task's
+ * block inside a running focus session. Exported for tests.
+ */
 export function buildReminders(data, prefs, now = Date.now()) {
   const lead = prefs.minutes * 60 * 1000;
   const owed = new Map((data.today?.obligations ?? []).map((o) => [o.id, o]));
   return upcomingItems(data, { now, until: now + HORIZON_MS, includeEvents: prefs.events })
-    .filter((it) => it.kind !== 'break' && it.start - lead > now + 30 * 1000)
+    .filter((it) => it.kind !== 'break' && it.start - lead > now + 30 * 1000 && !insideSession(it, data.today))
     .slice(0, MAX_PENDING)
     .map((it) => {
       const mins = Math.round((it.end - it.start) / 60000);
@@ -129,20 +144,27 @@ export async function askForPermissionOnce() {
 
 let queue = Promise.resolve();
 
-/** Replace all pending Flow reminders with ones for the given data. Serialized. */
+/**
+ * Replace all pending Flow reminders with ones for the given data, and (a server with focus
+ * sessions) post, replace or take away the session's notification: a control, so it follows the
+ * permission and not the reminder setting. Serialized.
+ */
 export function syncReminders(data) {
   queue = queue
     .then(async () => {
       await askForPermissionOnce();
       const pending = await LocalNotifications.getPending();
-      // Keep snoozes, the test notification and an offer to undo; everything else is rebuilt.
-      const stale = pending.notifications.filter((n) => !n.extra?.snoozed && n.id !== TEST_ID && n.id !== UNDO_ID);
+      // Keep snoozes, the test notification, an offer to undo and the session; everything else is rebuilt.
+      const stale = pending.notifications.filter((n) => !n.extra?.snoozed && ![TEST_ID, UNDO_ID, SESSION_ID].includes(n.id));
       if (stale.length) await LocalNotifications.cancel({ notifications: stale.map((n) => ({ id: n.id })) });
       const prefs = getReminderPrefs();
-      if (!prefs.enabled) return;
+      const focus = data.today?.can?.focus === true;
+      if (!prefs.enabled && !focus) return;
       const { display } = await LocalNotifications.checkPermissions();
       if (display !== 'granted') return;
       await ensureChannel();
+      if (focus) await syncSession(data.today, { ready: ensureChannel, channelId: QUIET_CHANNEL });
+      if (!prefs.enabled) return;
       const notifications = buildReminders(data, prefs);
       if (notifications.length) await LocalNotifications.schedule({ notifications });
     })
@@ -189,7 +211,7 @@ function showUndo(title, extra, { body = 'Undo takes it back.', action = true } 
  * on): offered for two minutes in one quiet notification that replaces the last. An older server
  * sends no journal, and nothing more is posted.
  */
-async function offerUndo(journal) {
+export async function offerUndo(journal) {
   if (!journal?.undoable) return;
   await ensureChannel();
   await showUndo(journal.summary, { flow: true, kind: 'undo', journalId: journal.id });
@@ -214,6 +236,7 @@ async function undoFromNotification(notification) {
 export function listenForReminderActions() {
   return LocalNotifications.addListener('localNotificationActionPerformed', async ({ actionId, notification }) => {
     const extra = notification.extra || {};
+    if (await sessionAction(actionId, notification, { ready: ensureChannel, channelId: QUIET_CHANNEL, offerUndo })) return;
     if (actionId === 'undo' && extra.journalId) {
       await undoFromNotification(notification);
     } else if (actionId === 'done' && extra.taskId) {

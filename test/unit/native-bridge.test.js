@@ -490,6 +490,27 @@ describe('nothing of a plan stays on the phone after signing out', () => {
     expect(cap.reminders.cancelReminders).toHaveBeenCalled();
   });
 
+  it('the widget is told the session with the rest (a server from 6b on); an older server sends no key', async () => {
+    await start();
+    const now = Date.now();
+    const session = { id: 's1', task_id: 't1', title: 'Write report', state: 'running', pause_kind: null, started_at: now - H, until: now + H, paused_at: null, active_minutes: 60, step_minutes: 30, held: true };
+    const base = { tasks: [], schedule: { blocks: [] }, events: [] };
+    hooks().onData({ ...base, today: { now, can: { focus: true }, session } });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].session).toEqual({
+      id: 's1', title: 'Write report', state: 'running', pause_kind: null, started_at: now - H, until: now + H, paused_at: null, active_minutes: 60, step_minutes: 30, held: true, as_of: now,
+    });
+    hooks().onData({ ...base, today: { now, can: { focus: true }, session: null } });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].session).toBeNull();
+    hooks().onData({ ...base, today: { now, can: { undo: true }, session } });
+    expect('session' in cap.FlowWidget.update.mock.calls.at(-1)[0]).toBe(false);
+  });
+
+  it('signing out sends no session', async () => {
+    const { forgetPlan } = await start();
+    await forgetPlan();
+    expect(cap.FlowWidget.update).toHaveBeenLastCalledWith({ items: [] });
+  });
+
   it('in the browser forgetPlan does nothing', async () => {
     const { forgetPlan } = await start({ native: false });
     await forgetPlan();

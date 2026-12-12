@@ -302,3 +302,43 @@ describe('undo after "Mark done" (a server from 6a on)', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 });
+
+describe('the session notification (a server from 6b on)', () => {
+  const can = { undo: true, reset: true, take: true, focus: true };
+  const session = { id: 's1', task_id: 'a', title: 'Deep work', state: 'running', pause_kind: null, started_at: Date.now(), until: Date.now() + H, paused_at: null, active_minutes: 0, step_minutes: 30, held: true };
+
+  it('a sync on a server with sessions posts the session notification, keeps it from being cancelled, and registers its buttons', async () => {
+    LN.getPending.mockResolvedValue({ notifications: [{ id: 3, extra: { flow: true, kind: 'session' } }, { id: 11 }] });
+    await syncReminders({ ...data(), today: { now: Date.now(), can, session } });
+    expect(LN.cancel).toHaveBeenCalledWith({ notifications: [{ id: 11 }] });
+    const posted = LN.schedule.mock.calls.flatMap((c) => c[0].notifications);
+    expect(posted.find((n) => n.id === 3)).toMatchObject({ channelId: 'flow-quiet', ongoing: true, actionTypeId: 'FLOW_SESSION' });
+  });
+
+  it('the buttons of the session are registered with the others', async () => {
+    vi.resetModules(); // a fresh module, so the action types are registered again
+    const fresh = await import('../../src/reminders.js');
+    await fresh.syncReminders(data());
+    const types = LN.registerActionTypes.mock.calls[0][0].types;
+    expect(types.map((t) => t.id)).toEqual(['FLOW_BLOCK', 'FLOW_UNDO', 'FLOW_SESSION', 'FLOW_SESSION_PAUSED', 'FLOW_SESSION_FITS']);
+  });
+
+  it('with reminders turned off the session notification is still posted; without permission it is not', async () => {
+    setReminderPrefs({ enabled: false, minutes: 5, events: true });
+    await syncReminders({ ...data(), today: { now: Date.now(), can, session } });
+    expect(LN.schedule.mock.calls.flatMap((c) => c[0].notifications).map((n) => n.id)).toEqual([3]);
+    vi.clearAllMocks();
+    LN.getPending.mockResolvedValue({ notifications: [] });
+    LN.checkPermissions.mockResolvedValue({ display: 'denied' });
+    await syncReminders({ ...data(), today: { now: Date.now(), can, session } });
+    expect(LN.schedule).not.toHaveBeenCalled();
+    setReminderPrefs({ enabled: true, minutes: 5, events: true });
+  });
+
+  it('Done on the session notification marks it done and offers undo as Mark done does', async () => {
+    api.post.mockResolvedValue({ journal: { id: 'j9', summary: 'Marked “Deep work” done after 40 min', undoable: true } });
+    await tapAction()('session_done', { id: 3, title: 'Deep work · until 16:00', extra: { flow: true, kind: 'session', sessionId: 's1', until: Date.now() + H, session } });
+    expect(api.post).toHaveBeenCalledWith('/focus/complete', { session_id: 's1' });
+    expect(LN.schedule.mock.calls.at(-1)[0].notifications[0]).toMatchObject({ id: 2, title: 'Marked “Deep work” done after 40 min', actionTypeId: 'FLOW_UNDO' });
+  });
+});

@@ -134,3 +134,32 @@ describe('buildReminders and the dates owed (a server from P5 on)', () => {
     expect(buildReminders({ ...data, today: null }, prefs, NOW)[0].body).toMatch(/focus block$/);
   });
 });
+
+describe('buildReminders and a focus session (a server from 6b on)', () => {
+  const can = { undo: true, reset: true, take: true, focus: true };
+  const withSession = (session, over = {}) => ({
+    ...data,
+    tasks: [...data.tasks, { id: 'b', title: 'Expenses', status: 'todo' }],
+    schedule: { blocks: [
+      { task_id: 'b', start_ts: NOW + 30 * MIN, end_ts: NOW + 90 * MIN }, // starts inside the session
+      { task_id: 'a', start_ts: NOW + 5 * H, end_ts: NOW + 6 * H }, // the session's own task, later
+      { task_id: 'b', start_ts: NOW + 7 * H, end_ts: NOW + 8 * H }, // after it
+    ] },
+    events: [{ id: 'e', title: 'Dentist', start_ts: NOW + H, end_ts: NOW + 2 * H, all_day: 0 }], // inside: still announced
+    today: { now: NOW, can, session, ...over },
+  });
+  const running = { id: 's1', task_id: 'a', title: 'Deep work', state: 'running', until: NOW + 2 * H };
+  const titles = (d) => buildReminders(d, { enabled: true, minutes: 5, events: true }, NOW).map((n) => [n.title, n.schedule.at.getTime() + 5 * MIN]);
+
+  it('no up-next reminder fires inside a running session, nor for its own task; an event still does', () => {
+    expect(titles(withSession(running))).toEqual([['Dentist', NOW + H], ['Up next: Expenses', NOW + 7 * H]]);
+    expect(titles(withSession({ ...running, state: 'paused', pause_kind: 'pause' }))).toEqual([['Dentist', NOW + H], ['Up next: Expenses', NOW + 7 * H]]);
+  });
+
+  it('without a session, with a session that holds no time, or on an older server every reminder is as before', () => {
+    const all = [['Up next: Expenses', NOW + 30 * MIN], ['Dentist', NOW + H], ['Up next: Deep work', NOW + 5 * H], ['Up next: Expenses', NOW + 7 * H]];
+    expect(titles(withSession(null))).toEqual(all);
+    expect(titles(withSession({ ...running, state: 'paused', pause_kind: 'interruption', until: null }))).toEqual(all);
+    expect(titles(withSession(running, { can: { undo: true } }))).toEqual(all);
+  });
+});

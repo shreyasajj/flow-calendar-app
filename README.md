@@ -93,9 +93,23 @@ Native code does not talk to the server yet; the page pushes what the native sid
   - `commitment`: the next timed event as `{ "line": "Dentist 18:00 · leave by 17:15" }`, or `null`.
   - The signing-out payload has no `today`: absent means "nothing to show".
 
+- `session` (from 6b, only when the server says `can.focus`): the running focus session, or `null` when none runs; on an older server, and in the signing-out payload, the key is absent. The Java side (A7) will draw its countdown and buttons from it; today the page draws the notification below.
+
+```json
+"session": { "id": "f1", "title": "Write report", "state": "running", "pause_kind": null,
+  "started_at": 1893999600000, "until": 1894008600000, "paused_at": null,
+  "active_minutes": 72, "step_minutes": 30, "held": true, "as_of": 1894003920000 }
+```
+
+  `state` is `running` or `paused` (`pause_kind`: `pause` or `interruption`); `until` is when the time it holds ends (`null` once a pause has given that time back, `held: false`); `active_minutes` is what it had run at `as_of` (the server's `now` for this answer), so a countdown counts on from there while `running`; `step_minutes` is what **+30 min** asks for. `src/session.js` `sessionPayload`.
+
+**The session notification (6b A5, drawn by the page).** While a session runs, after every load the page posts one notification (fixed id 3, the quiet channel, ongoing, not removed by a tap), replaces it, or takes it away when the session ends or Flow signs out. Running: "Write report · until 16:00" with **Done**, **+30 min**, **Pause** (action type `FLOW_SESSION`); paused: "Write report · paused since 14:30" with **Resume** and **Done** (`FLOW_SESSION_PAUSED`). Each button posts the matching `/api/focus/…` naming the session (+30 min also the `until` it showed). A refused extension rewrites the text with why ("Not now: “Dentist” needs you from 16:15. 15 min would fit.") and, when something shorter fits, **What fits** and **Done** (`FLOW_SESSION_FITS`). After **Done** the undo offer of "Mark done" follows. The cases are in `test/fixtures/session-cases.json`, for A7's Java test to draw the same lines. While a session holds its time no "Up next" reminder is set for a task's block that starts before its `until`, nor for its own task (events are still announced).
+
+**Honest limit until A7 is built:** the plugin hands a tap on these buttons to the page, so Flow opens for a moment; and the notification is only as fresh as the last time the page ran (swiped away for an hour, it may show an old time until Flow is opened).
+
 **`FlowIntent` → page.** A launch request `{ "modal": "voice", "text"? }`, `{ "modal": "task" }`, `{ "modal": "start-day" }`, `{ "modal": "reset-day" }` (6a) or `{ "modal": "today" }` (from `getPending()` at launch, or the `open` event while running). At launch it becomes `/?share=…`, `/?new=task`, `/?action=start-day`, `/?action=reset-day` or `/?view=today` (`start-day` and `reset-day` also set the shared UI's `platform.launch`, so the page knows the app asked: a plain link to that address does nothing and is removed; the PWA's "Start my day" and "Reset my day" shortcuts set it the same way); while running it is dispatched to the page as the `flow:open` event with the same object. `start-day` starts the day once the page has loaded, only when the calendar would offer "Start my day" (day shape on, today not started, online); otherwise nothing happens. `reset-day` plans the rest of today again once the page knows the server can (a server from 6a on, online), shows Today with what moved and the undo line; on an older server, or offline, nothing happens. `today` opens Today (a view, not a dialog): while running it reaches the page as `flow:open` with `{ "view": "today" }`, and the PWA's "What now?" shortcut opens `/?view=today`; on a server before P5 the page shows the calendar. Any other `modal` is ignored.
 
-**Not built on the native side yet (Java; needs a JDK or the `android` CI job).** `FlowIntentPlugin.java` passes on only `voice`, `task` and shared text: the `start-day` (Phase 4 A3), `today` (Phase 5 A3) and `reset-day` (6a A2) launches reach the page from the PWA shortcuts and from `flow:open`, but there is no Android launcher shortcut or widget button for them until the plugin accepts those hosts and `res/xml/shortcuts.xml` lists them. The undo offer after Mark done is posted by the page (`src/reminders.js`), so it works only while the page can run; a native outbox (catch-up tasks 3, 4, 12) would let it work with Flow closed.
+**Not built on the native side yet (Java; needs a JDK or the `android` CI job).** For 6b, A7 (`SessionNotifier.java`, `SessionActionReceiver.java`, `WidgetPlugin.java` storing `session`, `NextUpWidget.java` showing it as the first line, `VoiceTileService.java` naming it, a system-drawn countdown to `until`, buttons that work with Flow closed through a native outbox) and A8 (the session sentences on the quick-capture sheet, `QuickCaptureActivity.java`) are not built: the session notification above is the page's, with its limit. A10 (the release) is the owner's. `FlowIntentPlugin.java` passes on only `voice`, `task` and shared text: the `start-day` (Phase 4 A3), `today` (Phase 5 A3) and `reset-day` (6a A2) launches reach the page from the PWA shortcuts and from `flow:open`, but there is no Android launcher shortcut or widget button for them until the plugin accepts those hosts and `res/xml/shortcuts.xml` lists them. The undo offer after Mark done is posted by the page (`src/reminders.js`), so it works only while the page can run; a native outbox (catch-up tasks 3, 4, 12) would let it work with Flow closed.
 
 ## Layout
 
@@ -107,6 +121,7 @@ flow_calendar_app/
 │   ├── AppSettings.jsx   # "Server" + "Reminders" sections added to Settings
 │   ├── native.js         # Android: speech, share/shortcut/widget/tile intents, back button
 │   ├── reminders.js      # local notifications before blocks/events, Done/Snooze actions
+│   ├── session.js        # a running focus session: the widget payload and its one notification
 │   └── upcoming.js       # "what's next" logic shared by reminders and the widget
 ├── public/               # PWA manifest, service worker, icons
 ├── android/              # Capacitor Android project (committed)

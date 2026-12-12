@@ -10,6 +10,7 @@ import { openExternal } from './updates.js';
 import { syncReminders, listenForReminderActions, cancelReminders } from './reminders.js';
 import { upcomingItems } from './upcoming.js';
 import { glanceOf } from './today.js';
+import { sessionPayload, dropSession } from './session.js';
 import { queuedCaptures } from '@flow/capture.js';
 
 export const isNative = Capacitor.isNativePlatform();
@@ -31,7 +32,9 @@ function widgetDay(info) {
 
 /**
  * Push the next items, the day and Today's glance to the home-screen widget (it drops past items
- * itself). `today` is null with a server before P5.
+ * itself). `today` is null with a server before P5. `session` (a server from 6b on, `can.focus`) is
+ * the running focus session or null; on an older server the key is absent. A native build that does
+ * not know it ignores it.
  */
 function updateWidget(data) {
   const now = Date.now();
@@ -39,7 +42,8 @@ function updateWidget(data) {
     .slice(0, 20)
     .map(({ title, start, end, kind }) => ({ title, start, end, kind }));
   const today = glanceOf(data.today, { queued: queuedCaptures().length });
-  return FlowWidget.update({ items, day: widgetDay(data.day), today }).catch(() => {});
+  const session = data.today?.can?.focus === true ? { session: sessionPayload(data.today) } : {};
+  return FlowWidget.update({ items, day: widgetDay(data.day), today, ...session }).catch(() => {});
 }
 
 /**
@@ -48,7 +52,7 @@ function updateWidget(data) {
  */
 export async function forgetPlan() {
   if (!isNative) return;
-  await Promise.all([FlowWidget.update({ items: [] }).catch(() => {}), cancelReminders()]);
+  await Promise.all([FlowWidget.update({ items: [] }).catch(() => {}), cancelReminders(), dropSession()]);
 }
 
 /**
