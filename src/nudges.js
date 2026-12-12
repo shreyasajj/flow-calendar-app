@@ -29,8 +29,16 @@ export const NUDGE_TYPES = [
 /** The action type of a list of verbs, or undefined. */
 export const actionTypeOf = (verbs) => NUDGE_TYPES.find((t) => t.actions.map((a) => a.id).join() === verbs.join())?.id;
 
-/** When a waiting nudge rings: at its time, or, held, when it is released (null: held with no end known). */
-const ringsAt = (n) => (n.status === 'held' ? n.held?.until ?? null : n.due_at);
+/**
+ * When a waiting nudge rings, and whether it sounds: the server's prediction (`alarm`, from the 7a
+ * fixes: null, not said before it expires); from a server without it, at its time or, held, when it
+ * is released (null: held with no end known), sounding by its level.
+ */
+const ringOf = (n) => {
+  if (n.alarm !== undefined) return n.alarm;
+  const at = n.status === 'held' ? n.held?.until ?? null : n.due_at;
+  return at === null ? null : { at, sound: true };
+};
 
 /**
  * Pure: the alarms for `pending` (GET /nudges/pending), at most sixty, soonest first. None when the
@@ -42,16 +50,16 @@ export function buildNudgeAlarms(pending, prefs, now = Date.now()) {
   if (!pending?.alarms || !Array.isArray(pending.nudges) || !prefs.enabled) return [];
   return pending.nudges
     .filter((n) => prefs.events !== false || !(n.kind === 'leave' && n.subject?.type === 'event'))
-    .map((n) => [n, ringsAt(n)])
-    .filter(([n, at]) => at !== null && at > now + SOON_MS && at < n.expires_at)
-    .sort(([, a], [, b]) => a - b)
+    .map((n) => [n, ringOf(n)])
+    .filter(([n, ring]) => ring !== null && ring.at > now + SOON_MS && ring.at < n.expires_at)
+    .sort(([, a], [, b]) => a.at - b.at)
     .slice(0, MAX_PENDING)
-    .map(([n, at]) => {
+    .map(([n, { at, sound }]) => {
       const verbs = (n.actions ?? []).map((a) => a.verb);
       const type = actionTypeOf(verbs);
       return {
         id: stableId(`nudge:${n.id}`),
-        channelId: CHANNELS[n.level] ?? CHANNELS[1],
+        channelId: sound ? CHANNELS[n.level] ?? CHANNELS[1] : CHANNELS[0],
         title: n.title,
         body: n.detail,
         schedule: { at: new Date(at), allowWhileIdle: true },

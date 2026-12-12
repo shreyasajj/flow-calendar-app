@@ -49,6 +49,26 @@ describe('buildNudgeAlarms', () => {
     expect(out.map((a) => [a.extra.nudgeId, a.schedule.at.getTime()])).toEqual([['h1', NOW + 30 * MIN]]);
   });
 
+  it('a server that predicts the alarm (alarm: { at, sound }) is followed: rung then, on the quiet channel when it would not sound; alarm: null sets none', () => {
+    const out = buildNudgeAlarms(pending([
+      // Held by a session to 9 AM, then by the night past it: the server says when it is really said.
+      nudge('p1', { status: 'held', held: { why: 'session', until: NOW + H }, alarm: { at: NOW + 3 * H, sound: true } }),
+      // Said without a sound by the budget.
+      nudge('p2', { level: 1, due_at: NOW + 2 * H, alarm: { at: NOW + 2 * H, sound: false } }),
+      nudge('p3', { level: 3, kind: 'last_call', actions: ACTIONS.call, due_at: NOW + 4 * H, alarm: { at: NOW + 4 * H, sound: true } }),
+      // Not said before it expires.
+      nudge('p4', { due_at: NOW + 5 * H, alarm: null }),
+      // Predicted past when it no longer applies, or in the next thirty seconds: not set.
+      nudge('p5', { due_at: NOW + H, expires_at: NOW + 2 * H, alarm: { at: NOW + 2 * H, sound: true } }),
+      nudge('p6', { due_at: NOW + H, alarm: { at: NOW + 10 * 1000, sound: true } }),
+    ]), PREFS, NOW);
+    expect(out.map((a) => [a.extra.nudgeId, a.channelId, a.schedule.at.getTime()])).toEqual([
+      ['p2', 'flow-quiet', NOW + 2 * H],
+      ['p1', 'flow-reminders', NOW + 3 * H],
+      ['p3', 'flow-urgent', NOW + 4 * H],
+    ]);
+  });
+
   it('alarms false sets none; reminders off sets none; no list sets none', () => {
     expect(buildNudgeAlarms(pending([nudge('n1')], { alarms: false }), PREFS, NOW)).toEqual([]);
     expect(buildNudgeAlarms(pending([nudge('n1')]), { ...PREFS, enabled: false }, NOW)).toEqual([]);
