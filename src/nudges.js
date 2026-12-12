@@ -46,12 +46,12 @@ const ringOf = (n) => {
  * reminders off, leaving for an event is left out. Nothing in the next thirty seconds, and nothing
  * that would ring once it no longer applies (`expires_at`).
  */
-export function buildNudgeAlarms(pending, prefs, now = Date.now()) {
+export function buildNudgeAlarms(pending, prefs, now = Date.now(), { soonMs = SOON_MS } = {}) {
   if (!pending?.alarms || !Array.isArray(pending.nudges) || !prefs.enabled) return [];
   return pending.nudges
     .filter((n) => prefs.events !== false || !(n.kind === 'leave' && n.subject?.type === 'event'))
     .map((n) => [n, ringOf(n)])
-    .filter(([n, ring]) => ring !== null && ring.at > now + SOON_MS && ring.at < n.expires_at)
+    .filter(([n, ring]) => ring !== null && ring.at > now + soonMs && ring.at < n.expires_at)
     .sort(([, a], [, b]) => a.at - b.at)
     .slice(0, MAX_PENDING)
     .map(([n, { at, sound }]) => {

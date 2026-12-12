@@ -145,12 +145,12 @@ function insideSession(it, today) {
  * block inside a running focus session. On a server with sessions a task's reminder offers Start
  * first. Exported for tests.
  */
-export function buildReminders(data, prefs, now = Date.now()) {
+export function buildReminders(data, prefs, now = Date.now(), { soonMs = 30 * 1000 } = {}) {
   const lead = prefs.minutes * 60 * 1000;
   const owed = new Map((data.today?.obligations ?? []).map((o) => [o.id, o]));
   const taskType = data.today?.can?.focus === true ? START_TYPE : ACTION_TYPE;
   return upcomingItems(data, { now, until: now + HORIZON_MS, includeEvents: prefs.events })
-    .filter((it) => it.kind !== 'break' && it.start - lead > now + 30 * 1000 && !insideSession(it, data.today))
+    .filter((it) => it.kind !== 'break' && it.start - lead > now + soonMs && !insideSession(it, data.today))
     .slice(0, MAX_PENDING)
     .map((it) => {
       const mins = Math.round((it.end - it.start) / 60000);
@@ -179,6 +179,9 @@ export async function askForPermissionOnce() {
   await ensureReminderPermission().catch(() => false);
 }
 
+/** A notification with its signature (time, channel, words, buttons) in `extra.sig`: the same signature, nothing to set again. */
+const signed = (n) => ({ ...n, extra: { ...n.extra, sig: JSON.stringify([n.schedule.at.getTime(), n.channelId, n.title, n.body, n.actionTypeId ?? null]) } });
+
 let queue = Promise.resolve();
 
 /**
@@ -196,11 +199,17 @@ export function syncReminders(data) {
       const keep = nudges && !data.nudges;
       await handOverLead(data, prefs);
       const pending = await LocalNotifications.getPending();
+      // What should be set, each signed by its time, channel and words. An alarm already set with the
+      // same signature is left alone (one about to ring included); only what changed is set anew.
+      const build = (opts) => (!prefs.enabled || keep ? [] : nudges ? buildNudgeAlarms(data.nudges, prefs, Date.now(), opts) : buildReminders(data, prefs, Date.now(), opts));
+      const wanted = build().map(signed);
+      const still = new Set(build({ soonMs: 0 }).map(signed).map((n) => `${n.id}|${n.extra.sig}`));
+      const unchanged = new Set(pending.notifications.filter((n) => n.extra?.sig && still.has(`${n.id}|${n.extra.sig}`)).map((n) => n.id));
       // Keep the test notification, an offer to undo, what Flow said back and the session; snoozes
       // (of the page's own reminders, before 7a) and, when the list could not be read, the nudges'
-      // own alarms. Everything else is rebuilt.
+      // own alarms. Everything else that changed is rebuilt.
       const stale = pending.notifications.filter((n) => ![TEST_ID, UNDO_ID, SESSION_ID, SAID_ID].includes(n.id)
-        && !(n.extra?.snoozed && !nudges) && !(keep && n.extra?.kind === 'nudge'));
+        && !(n.extra?.snoozed && !nudges) && !(keep && n.extra?.kind === 'nudge') && !unchanged.has(n.id));
       if (stale.length) await LocalNotifications.cancel({ notifications: stale.map((n) => ({ id: n.id })) });
       const focus = data.today?.can?.focus === true;
       if (!prefs.enabled && !focus) return;
@@ -208,8 +217,7 @@ export function syncReminders(data) {
       if (display !== 'granted') return;
       await ensureChannel({ nudges });
       if (focus) await syncSession(data.today, { ready: ensureChannel, channelId: QUIET_CHANNEL });
-      if (!prefs.enabled || keep) return;
-      const notifications = nudges ? buildNudgeAlarms(data.nudges, prefs) : buildReminders(data, prefs);
+      const notifications = wanted.filter((n) => !unchanged.has(n.id));
       if (notifications.length) await LocalNotifications.schedule({ notifications });
     })
     .catch((e) => console.warn('Flow reminders:', e));

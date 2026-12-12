@@ -50,6 +50,38 @@ describe('syncReminders — happy paths', () => {
     expect(scheduled[0].actionTypeId).toBe('FLOW_BLOCK');
   });
 
+  it('a sync that changes nothing cancels and sets nothing again; only an alarm whose time or words changed is set anew', async () => {
+    const d = data();
+    await syncReminders(d);
+    const set = LN.schedule.mock.calls[0][0].notifications;
+    expect(set.every((n) => typeof n.extra.sig === 'string')).toBe(true);
+    vi.clearAllMocks();
+    LN.checkPermissions.mockResolvedValue({ display: 'granted' });
+    LN.getPending.mockResolvedValue({ notifications: set });
+    await syncReminders(d);
+    expect(LN.cancel).not.toHaveBeenCalled();
+    expect(LN.schedule).not.toHaveBeenCalled();
+    // The event moved by an hour: its alarm alone is cancelled and set again.
+    await syncReminders({ ...d, events: [{ ...d.events[0], start_ts: d.events[0].start_ts + H, end_ts: d.events[0].end_ts + H }] });
+    expect(LN.cancel).toHaveBeenCalledWith({ notifications: [{ id: set[1].id }] });
+    expect(LN.schedule.mock.calls[0][0].notifications.map((n) => n.title)).toEqual(['Dentist']);
+  });
+
+  it('an alarm about to ring (in the next thirty seconds) that is still true is kept, not cancelled', async () => {
+    const soon = { ...data(), schedule: { blocks: [{ task_id: 'a', start_ts: Date.now() + 5 * 60 * 1000 + 20 * 1000, end_ts: Date.now() + H }] }, events: [] };
+    // Set a minute earlier, when it was not yet that close.
+    vi.useFakeTimers({ now: Date.now() - 60 * 1000, toFake: ['Date'] });
+    await syncReminders(soon);
+    vi.useRealTimers();
+    const set = LN.schedule.mock.calls[0][0].notifications;
+    vi.clearAllMocks();
+    LN.checkPermissions.mockResolvedValue({ display: 'granted' });
+    LN.getPending.mockResolvedValue({ notifications: set });
+    await syncReminders(soon);
+    expect(LN.cancel).not.toHaveBeenCalled();
+    expect(LN.schedule).not.toHaveBeenCalled();
+  });
+
   it('asks for notification permission once, the first time there is a plan', async () => {
     LN.checkPermissions.mockResolvedValueOnce({ display: 'prompt' });
     await syncReminders(data());
