@@ -130,7 +130,7 @@ test.describe('What Flow says, against a server from 7a', () => {
 
     test('Start on the nudge starts the session and the line is gone', async ({ page }) => {
       const { task, terms } = await dated(server, 'Write the report');
-      nudge(server, 'n1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - MIN }) });
+      nudge(server, 'n1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - MIN, margin_minutes: 30 }) });
       await connectAndSignIn(page, server.url);
       await expect(line(page)).toContainText('Starting now leaves room to spare.');
       await expect(line(page).getByRole('button', { name: 'Start' })).toHaveClass(/primary/);
@@ -143,7 +143,7 @@ test.describe('What Flow says, against a server from 7a', () => {
 
     test('Not now says when Flow will speak again, and the line is gone, also in a second window', async ({ page, browser }) => {
       const { task, terms } = await dated(server, 'Write the report');
-      nudge(server, 'n1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - MIN }) });
+      nudge(server, 'n1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - MIN, margin_minutes: 30 }) });
       nudge(server, 'lc', { kind: 'last_call', subject_id: task.id, status: 'pending', sent_at: null, due_at: Date.now() + 5 * H, expires_at: Date.now() + 5 * H + 15 * MIN, reason: terms({ term: 'latest_start', at: Date.now() + 5 * H + 15 * MIN }) });
       await connectAndSignIn(page, server.url);
       const other = await browser.newContext({ timezoneId: ZONE, locale: 'en-US' });
@@ -162,7 +162,7 @@ test.describe('What Flow says, against a server from 7a', () => {
 
     test('Done marks the task done, with the undo line; Let it slip on a last call leaves one line and the line goes', async ({ page }) => {
       const { task, terms } = await dated(server, 'Write the report');
-      nudge(server, 'n1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - MIN }) });
+      nudge(server, 'n1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - MIN, margin_minutes: 30 }) });
       await connectAndSignIn(page, server.url);
       await line(page).getByRole('button', { name: 'Done' }).click();
       await expect(toast(page)).toHaveText('‘Write the report’ is done.');
@@ -180,14 +180,15 @@ test.describe('What Flow says, against a server from 7a', () => {
       await expect(toast(page)).toHaveText('OK. Nothing more about ‘File the taxes’ unless its date changes.');
       await expect(line(page)).toHaveCount(0);
       const lines = (await server.api('/journal?limit=20')).entries.filter((l) => l.verb === 'nudge.let_slip');
-      expect(lines.map((l) => [l.summary.startsWith('Let ‘File the taxes’ slip past'), l.undoable])).toEqual([[true, false]]);
+      // Undoable since the 7a fixes.
+    expect(lines.map((l) => [l.summary.startsWith('Let ‘File the taxes’ slip past'), l.undoable])).toEqual([[true, true]]);
     });
 
     test('Why on a nudge that was held says where and until when', async ({ page }) => {
       const { task, terms } = await dated(server, 'Write the report');
       const until = Date.now() - 10 * MIN;
       nudge(server, 'h1', {
-        subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - H }),
+        subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - H, margin_minutes: 30 }),
         held: JSON.stringify([{ why: 'session', from: Date.now() - H, until }]),
       });
       await connectAndSignIn(page, server.url);
@@ -199,7 +200,7 @@ test.describe('What Flow says, against a server from 7a', () => {
 
     test('Flow\'s list: unread, read once opened, its buttons, and Clear', async ({ page }) => {
       const { task, terms } = await dated(server, 'Write the report');
-      nudge(server, 'l1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - MIN }), sent_at: Date.now() - 2 * MIN });
+      nudge(server, 'l1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - MIN, margin_minutes: 30 }), sent_at: Date.now() - 2 * MIN });
       nudge(server, 'l2', { subject_id: task.id, detail: 'Answered before.', status: 'answered', answer: 'not_now', sent_at: Date.now() - 3 * MIN, read_at: Date.now() });
       await connectAndSignIn(page, server.url);
       expect((await server.api('/nudges')).unread).toBe(1);
@@ -236,16 +237,23 @@ test.describe('What Flow says, against a server from 7a', () => {
       await installNativeShell(page);
       const { task, terms } = await dated(server, 'Write the report');
       const due = Date.now() + 30 * MIN;
-      nudge(server, 'p1', { kind: 'up_next', subject_id: task.id, status: 'pending', sent_at: null, due_at: due, title: 'Up next', detail: '‘Write the report’ at 1 PM. Due tomorrow.', reason: terms({ term: 'planned_next', start_ts: due + 5 * MIN, end_ts: due + 65 * MIN }) });
-      nudge(server, 'p2', { kind: 'last_call', level: 3, subject_id: task.id, status: 'pending', sent_at: null, due_at: due + H, title: 'The last moment to start', reason: terms({ term: 'latest_start', at: due + H + 15 * MIN }) });
-      nudge(server, 'p3', { kind: 'up_next', subject_id: task.id, status: 'held', why: 'quiet', held_until: due + 2 * H, sent_at: null, due_at: Date.now() - MIN, expires_at: due + 3 * H, title: 'Up next', reason: terms({ term: 'planned_next', start_ts: Date.now() + 4 * MIN, end_ts: Date.now() + H }) });
+      // Each expires well after any night, so the server predicts an alarm for each whatever the hour.
+      const late = due + 15 * H;
+      nudge(server, 'p1', { kind: 'up_next', subject_id: task.id, status: 'pending', sent_at: null, due_at: due, expires_at: late, title: 'Up next', reason: terms({ term: 'planned_next', start_ts: due + 5 * MIN, end_ts: due + 65 * MIN }) });
+      nudge(server, 'p2', { kind: 'last_call', level: 3, subject_id: task.id, status: 'pending', sent_at: null, due_at: due + H, expires_at: late, title: 'The last moment to start', reason: terms({ term: 'latest_start', at: due + H + 15 * MIN }) });
+      nudge(server, 'p3', { kind: 'up_next', subject_id: task.id, status: 'held', why: 'quiet', held_until: due + 2 * H, sent_at: null, due_at: Date.now() - MIN, expires_at: late, title: 'Up next', reason: terms({ term: 'planned_next', start_ts: Date.now() + 4 * MIN, end_ts: Date.now() + H }) });
+      const predicted = Object.fromEntries((await server.api('/nudges/pending')).nudges.map((n) => [n.id, n]));
       await connectAndSignIn(page, server.url);
       await expect.poll(async () => (await alarms(page)).filter((a) => a.extra?.kind === 'nudge').length).toBe(3);
       const set = await alarms(page);
       const byNudge = Object.fromEntries(set.filter((a) => a.extra?.kind === 'nudge').map((a) => [a.extra.nudgeId, a]));
-      expect([byNudge.p1.at, byNudge.p1.channelId, byNudge.p1.actionTypeId, byNudge.p1.title, byNudge.p1.body]).toEqual([due, 'flow-reminders', 'FLOW_NUDGE_TASK', 'Up next', '‘Write the report’ at 1 PM. Due tomorrow.']);
-      expect([byNudge.p2.channelId, byNudge.p2.actionTypeId]).toEqual(['flow-urgent', 'FLOW_NUDGE_CALL']);
-      expect(byNudge.p3.at).toBe(due + 2 * H); // held: rings when quiet ends
+      // At the time the server predicts (its time, or after the night), with the server's words made when read.
+      expect([byNudge.p1.at, byNudge.p1.channelId, byNudge.p1.actionTypeId, byNudge.p1.title, byNudge.p1.body])
+        .toEqual([predicted.p1.alarm.at, predicted.p1.alarm.sound ? 'flow-reminders' : 'flow-quiet', 'FLOW_NUDGE_TASK', 'Up next', predicted.p1.detail]);
+      expect(byNudge.p1.body).toMatch(/^‘Write the report’ \d/);
+      expect([byNudge.p2.at, byNudge.p2.channelId, byNudge.p2.actionTypeId]).toEqual([predicted.p2.alarm.at, 'flow-urgent', 'FLOW_NUDGE_CALL']);
+      expect(byNudge.p3.at).toBe(predicted.p3.alarm.at); // held: rings when it is released (quiet's end, or after the night)
+      expect(predicted.p3.alarm.at).toBeGreaterThanOrEqual(due + 2 * H);
       // The page's own reminders are not set beside them: nothing rings twice.
       expect(set.filter((a) => a.title?.startsWith('Up next:'))).toEqual([]);
       // Withdrawn on the server since the page last ran (a block moved): the alarm still rings.
