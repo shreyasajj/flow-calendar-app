@@ -182,6 +182,8 @@ test.describe('Against a server from 6a', () => {
     ({ server, task } = await withTask(request, 'Plain old task', { serverDir: path.resolve(oldDir) }));
     // Really a 6a server: it can take things back, and has no sessions.
     test.skip((await server.fetch('/autonomy')).status() === 404, 'E2E_OLD_SERVER_DIR is a server from before 6a');
+    // E2E_OLD_SERVER_DIR may name a later server (6b, for the pair of 7a): then this pair has nothing to check.
+    test.skip((await server.api('/today')).can?.focus === true, 'E2E_OLD_SERVER_DIR is a server from 6b on');
     expect((await server.api('/today')).can.focus).toBeUndefined();
     expect((await server.fetch('/focus/start', { method: 'POST', data: { task_id: task.id } })).status()).toBe(404);
     await connectAndSignIn(page, server.url);
