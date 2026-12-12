@@ -151,9 +151,10 @@ describe('buildReminders and a focus session (a server from 6b on)', () => {
   const running = { id: 's1', task_id: 'a', title: 'Deep work', state: 'running', until: NOW + 2 * H };
   const titles = (d) => buildReminders(d, { enabled: true, minutes: 5, events: true }, NOW).map((n) => [n.title, n.schedule.at.getTime() + 5 * MIN]);
 
-  it('no up-next reminder fires inside a running session, nor for its own task; an event still does', () => {
-    expect(titles(withSession(running))).toEqual([['Dentist', NOW + H], ['Up next: Expenses', NOW + 7 * H]]);
-    expect(titles(withSession({ ...running, state: 'paused', pause_kind: 'pause' }))).toEqual([['Dentist', NOW + H], ['Up next: Expenses', NOW + 7 * H]]);
+  it('no up-next reminder fires inside the time a session holds; its own task later still has one, and an event still does', () => {
+    const after = [['Dentist', NOW + H], ['Up next: Deep work', NOW + 5 * H], ['Up next: Expenses', NOW + 7 * H]];
+    expect(titles(withSession(running))).toEqual(after);
+    expect(titles(withSession({ ...running, state: 'paused', pause_kind: 'pause' }))).toEqual(after);
   });
 
   it('without a session, with a session that holds no time, or on an older server every reminder is as before', () => {

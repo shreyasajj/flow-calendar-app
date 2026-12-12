@@ -104,14 +104,14 @@ function owedWords(obligation, at, shows) {
 }
 
 /**
- * Whether a task's block is inside a focus session that holds its time (a server from 6b on): its
- * "Up next" would be true to the plan and wrong for the owner, who is still working. Events are
- * still announced.
+ * Whether a task's block starts inside the time a focus session holds (a server from 6b on): its
+ * "Up next" would be true to the plan and wrong for the owner, who is still working. A block after
+ * `until`, of the session's task too, is announced; so are events.
  */
 function insideSession(it, today) {
   const s = today?.can?.focus === true ? today.session : null;
   if (!s || it.kind !== 'task' || s.until == null) return false;
-  return it.taskId === s.task_id || it.start < s.until;
+  return it.start < s.until;
 }
 
 /**

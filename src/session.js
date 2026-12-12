@@ -5,6 +5,7 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { post } from '@flow/api.js';
 import { fmtWhen, describeRefusal } from '@flow/utils.js';
+import { stableId } from './upcoming.js';
 
 /** The session's notification: one fixed id, replaced in place. */
 export const SESSION_ID = 3;
@@ -54,6 +55,25 @@ export function sessionNotification(session, { refusal = null, channelId } = {})
   };
 }
 
+/**
+ * Pure: what replaces the session's notification at its `until` (same id, set for then), so that a
+ * session the server ends there never leaves an ongoing notification that still says "until 16:00"
+ * with buttons that mark nothing: "Write report · was due to end at 16:00", open Flow. Null when
+ * the session holds no time ahead.
+ */
+export function staleNotification(session, { channelId } = {}) {
+  if (!session || session.state !== 'running' || !(session.until > session.as_of)) return null;
+  return {
+    id: SESSION_ID, channelId, ongoing: false, autoCancel: true,
+    title: `${session.title} · was due to end at ${fmtWhen(session.until, session.as_of)}`, body: 'Open Flow to see whether it went on.',
+    schedule: { at: new Date(session.until), allowWhileIdle: true },
+    extra: { flow: true, kind: 'session', sessionId: session.id, until: session.until, stale: true },
+  };
+}
+
+/** The last refused extension (POST /focus/extend `ok: false`), kept while the session and its until are the ones it was for. */
+let refused = null;
+
 /** Take the session's notification off the phone, pending or shown. */
 export function dropSession() {
   return Promise.all([
@@ -63,15 +83,23 @@ export function dropSession() {
 }
 
 /**
- * After every load: post the session's notification, replace it, or take it away. `ready()` makes
- * sure the channel and the action types exist (reminders.js). Errors are swallowed.
+ * After every load: post the session's notification, replace it, or take it away, and set its
+ * replacement for `until` (staleNotification). A refused extension stays said for the session and
+ * until it was refused for. `ready()` makes sure the channel and the action types exist
+ * (reminders.js). Errors are swallowed.
  */
 export async function syncSession(today, { ready, channelId }) {
   try {
-    const notification = sessionNotification(sessionPayload(today), { channelId });
+    const payload = sessionPayload(today);
+    // A refusal said on the notification stays said after the reload it causes, for that session and until.
+    const refusal = refused && payload && refused.sessionId === payload.id && refused.until === payload.until ? refused.reply : null;
+    if (!refusal) refused = null;
+    const notification = sessionNotification(payload, { refusal, channelId });
     if (!notification) return await dropSession();
     await ready();
     await LocalNotifications.schedule({ notifications: [notification] });
+    const later = staleNotification(payload, { channelId });
+    if (later) await LocalNotifications.schedule({ notifications: [later] });
   } catch (e) {
     console.warn('Flow session:', e);
   }
@@ -102,10 +130,18 @@ export async function sessionAction(actionId, notification, { ready, channelId, 
       await LocalNotifications.schedule({ notifications: [{ ...notification, body: OFFLINE }] }).catch(() => {});
       return true;
     }
+    // Done on a notification whose session had already ended (or changed): said, so nobody thinks the task is done.
+    if (actionId === 'session_done' && ['no_session', 'not_current', 'invalid_transition'].includes(e.code)) {
+      await ready();
+      await LocalNotifications.schedule({ notifications: [{
+        id: stableId(`session-note:${extra.sessionId}`), channelId, title: extra.session?.title ?? 'Flow', body: 'That session had already ended, so nothing was marked done.', autoCancel: true, extra: { flow: true, kind: 'note' },
+      }] }).catch(() => {});
+    }
     window.dispatchEvent(new Event('flow:refresh'));
     return true;
   }
   if (reply.ok === false) {
+    refused = { sessionId: extra.sessionId, until: extra.until, reply };
     await ready();
     await LocalNotifications.schedule({ notifications: [sessionNotification(extra.session, { refusal: reply, channelId })] }).catch(() => {});
     return true;

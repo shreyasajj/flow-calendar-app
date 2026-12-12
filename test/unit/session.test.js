@@ -77,6 +77,18 @@ describe('the session notification', () => {
     expect(LN.schedule).not.toHaveBeenCalled();
   });
 
+  it('a running session also leaves a replacement of the same id at until, so a lapse never leaves it stale', async () => {
+    await syncSession(today(), deps());
+    const [shownNow, atUntil] = LN.schedule.mock.calls.map((c) => c[0].notifications[0]);
+    expect(shownNow.schedule).toBeUndefined();
+    expect(atUntil).toMatchObject({ id: SESSION_ID, ongoing: false, autoCancel: true, title: `Write report · was due to end at ${fmtWhen(at(16), NOW)}`, body: 'Open Flow to see whether it went on.' });
+    expect(atUntil.schedule.at.getTime()).toBe(at(16));
+    expect(atUntil.extra).toMatchObject({ kind: 'session', sessionId: 'f1', stale: true });
+    LN.schedule.mockClear();
+    await syncSession(today({ session: session({ state: 'paused', pause_kind: 'pause' }) }), deps());
+    expect(LN.schedule).toHaveBeenCalledTimes(1);
+  });
+
   it('after every load a running session is posted (and so replaced); a plugin failure is contained', async () => {
     const d = deps();
     await syncSession(today(), d);
@@ -132,10 +144,30 @@ describe('the buttons of the session notification', () => {
     expect(api.post).toHaveBeenLastCalledWith('/focus/extend', { session_id: 'f1', until: at(16), minutes: 15 });
   });
 
+  it('a refused +30 stays said after the reload it causes, until the session changes', async () => {
+    const reply = { ok: false, code: 'not_feasible', stop: { at: at(16, 15), kind: 'event', title: 'Dentist' }, late: [], largest: { minutes: 15 } };
+    api.post.mockResolvedValueOnce(reply);
+    await sessionAction('session_extend', shown(), deps());
+    LN.schedule.mockClear();
+    await syncSession(today(), deps());
+    expect(LN.schedule.mock.calls[0][0].notifications[0]).toMatchObject({ actionTypeId: 'FLOW_SESSION_FITS', body: expect.stringContaining('Dentist') });
+    LN.schedule.mockClear();
+    await syncSession(today({ session: session({ until: at(16, 30) }) }), deps());
+    expect(LN.schedule.mock.calls[0][0].notifications[0]).toMatchObject({ actionTypeId: 'FLOW_SESSION', body: 'Focus session' });
+  });
+
+  it('Done on a notification whose session had already ended says nothing was marked done', async () => {
+    api.post.mockRejectedValueOnce(Object.assign(new Error('Nothing is running'), { status: 409, code: 'no_session' }));
+    await sessionAction('session_done', shown(), deps());
+    const n = LN.schedule.mock.calls[0][0].notifications[0];
+    expect(n.id).not.toBe(SESSION_ID);
+    expect(n).toMatchObject({ title: 'Write report', body: 'That session had already ended, so nothing was marked done.', autoCancel: true });
+  });
+
   it('a session changed elsewhere reads the plan again; offline says so in the notification', async () => {
     api.post.mockRejectedValueOnce(Object.assign(new Error('changed'), { status: 409, code: 'not_current' }));
     const seen = refresh();
-    await sessionAction('session_done', shown(), deps());
+    await sessionAction('session_pause', shown(), deps());
     expect(seen).toHaveBeenCalled();
     expect(LN.schedule).not.toHaveBeenCalled();
     api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));

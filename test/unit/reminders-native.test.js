@@ -350,7 +350,8 @@ describe('Start from a reminder, and the session notification (a server from 6b 
   it('with reminders turned off the session notification is still posted; without permission it is not', async () => {
     setReminderPrefs({ enabled: false, minutes: 5, events: true });
     await syncReminders({ ...data(), today: { now: Date.now(), can, session } });
-    expect(LN.schedule.mock.calls.flatMap((c) => c[0].notifications).map((n) => n.id)).toEqual([3]);
+    // The session's notification, and its replacement set for until.
+    expect(LN.schedule.mock.calls.flatMap((c) => c[0].notifications).map((n) => [n.id, Boolean(n.schedule)])).toEqual([[3, false], [3, true]]);
     vi.clearAllMocks();
     LN.getPending.mockResolvedValue({ notifications: [] });
     LN.checkPermissions.mockResolvedValue({ display: 'denied' });
