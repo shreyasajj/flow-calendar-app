@@ -11,7 +11,7 @@ import { patch, post } from '@flow/api.js';
 import { fmtWhen, fmtMinutes } from '@flow/utils.js';
 import { upcomingItems, stableId } from './upcoming.js';
 import { SESSION_ID, SESSION_TYPES, syncSession, sessionAction } from './session.js';
-import { buildNudgeAlarms, handOverLead, NUDGE_TYPES, URGENT_CHANNEL } from './nudges.js';
+import { buildNudgeAlarms, handOverLead, reportHeld, NUDGE_TYPES, URGENT_CHANNEL } from './nudges.js';
 
 const PREFS_KEY = 'flow_reminders';
 const CHANNEL = 'flow-reminders';
@@ -211,14 +211,22 @@ export function syncReminders(data) {
       const stale = pending.notifications.filter((n) => ![TEST_ID, UNDO_ID, SESSION_ID, SAID_ID].includes(n.id)
         && !(n.extra?.snoozed && !nudges) && !(keep && n.extra?.kind === 'nudge') && !unchanged.has(n.id));
       if (stale.length) await LocalNotifications.cancel({ notifications: stale.map((n) => ({ id: n.id })) });
+      // On a server with nudges whose list was read: which alarms this phone holds now, told to the
+      // server (7b), and what it says to drop, cancelled. Reminders off or no permission: none.
+      const report = async (held) => {
+        if (!nudges || keep) return;
+        const drop = await reportHeld(held.map((n) => n.extra.nudgeId));
+        if (drop.length) await LocalNotifications.cancel({ notifications: drop.map((id) => ({ id: stableId(`nudge:${id}`) })) });
+      };
       const focus = data.today?.can?.focus === true;
-      if (!prefs.enabled && !focus) return;
+      if (!prefs.enabled && !focus) return report([]);
       const { display } = await LocalNotifications.checkPermissions();
-      if (display !== 'granted') return;
+      if (display !== 'granted') return report([]);
       await ensureChannel({ nudges });
       if (focus) await syncSession(data.today, { ready: ensureChannel, channelId: QUIET_CHANNEL });
       const notifications = wanted.filter((n) => !unchanged.has(n.id));
       if (notifications.length) await LocalNotifications.schedule({ notifications });
+      await report(wanted);
     })
     .catch((e) => console.warn('Flow reminders:', e));
   return queue;

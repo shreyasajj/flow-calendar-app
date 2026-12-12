@@ -6,7 +6,7 @@
 // ring, and one withdrawn since still rings until the page runs again (a tap then says it no longer
 // applies). A background refresh and buttons that answer without opening Flow need native code
 // (AJ1, AJ2; not built).
-import { put } from '@flow/api.js';
+import { put, post } from '@flow/api.js';
 import { stableId } from './upcoming.js';
 
 const MAX_PENDING = 60; // Android caps alarms per app; stay well below it.
@@ -67,6 +67,40 @@ export function buildNudgeAlarms(pending, prefs, now = Date.now(), { soonMs = SO
         extra: { flow: true, kind: 'nudge', nudgeId: n.id, verbs, title: n.title },
       };
     });
+}
+
+const DEVICE_KEY = 'flow_device';
+const REPORTED_KEY = 'flow_alarms_reported';
+
+/** This phone's id for the server (POST /api/nudges/alarms): 16 of [a-z0-9], made once and kept. */
+export function deviceId() {
+  let id = localStorage.getItem(DEVICE_KEY);
+  if (!/^[a-z0-9]{8,32}$/.test(id ?? '')) {
+    id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => (b % 36).toString(36)).join('');
+    localStorage.setItem(DEVICE_KEY, id);
+  }
+  return id;
+}
+
+/**
+ * Tell the server which nudges this phone holds an alarm for (a server from 7b on), when the set
+ * differs from the one last reported. → the ids the server says to cancel now (`drop`). What is kept
+ * as reported is the set less what is dropped. No connection, or another failure: nothing is kept, so
+ * the next sync tries again. An older server (404) is not asked again until the set changes.
+ */
+export async function reportHeld(ids) {
+  const set = [...new Set(ids)].sort();
+  if (localStorage.getItem(REPORTED_KEY) === JSON.stringify(set)) return [];
+  let reply;
+  try {
+    reply = await post('/nudges/alarms', { device: deviceId(), ids: set });
+  } catch (e) {
+    if (e?.status === 404) localStorage.setItem(REPORTED_KEY, JSON.stringify(set));
+    return [];
+  }
+  const drop = Array.isArray(reply?.drop) ? reply.drop : [];
+  localStorage.setItem(REPORTED_KEY, JSON.stringify(set.filter((id) => !drop.includes(id))));
+  return drop;
 }
 
 const HANDED_KEY = 'flow_lead_handed';

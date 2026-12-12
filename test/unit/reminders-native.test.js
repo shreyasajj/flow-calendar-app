@@ -540,3 +540,79 @@ describe('alarms from what Flow will say (a server from 7a on)', () => {
     expect(api.put).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('the phone says which alarms it holds (a server from 7b on)', () => {
+  const can = { undo: true, reset: true, take: true, focus: true, nudges: true };
+  const nudge = (id, over = {}) => ({
+    id, kind: 'start', level: 1, status: 'pending', subject: { type: 'task', id: 'a', title: 'Deep work' }, title: 'A good time to start',
+    body: 'b', detail: 'd', actions: [{ verb: 'start', title: 'Start' }, { verb: 'not_now', title: 'Not now' }, { verb: 'done', title: 'Done' }],
+    due_at: Date.now() + H, expires_at: Date.now() + 4 * H, reason: [], ...over,
+  });
+  const newer = (nudges) => ({ ...data(), today: { now: Date.now(), can, session: null }, nudges });
+  const pending = (list, alarms = true) => ({ now: Date.now(), alarms, lead_minutes: 5, nudges: list });
+  const reports = () => api.post.mock.calls.filter(([path]) => path === '/nudges/alarms');
+
+  it('the set is posted when it changed and not otherwise', async () => {
+    api.post.mockResolvedValue({ ok: true, drop: [] });
+    await syncReminders(newer(pending([nudge('n2'), nudge('n1', { due_at: Date.now() + 2 * H })])));
+    expect(reports()).toHaveLength(1);
+    const [, { device, ids }] = reports()[0];
+    expect(device).toMatch(/^[a-z0-9]{8,32}$/);
+    expect(ids).toEqual(['n1', 'n2']);
+    await syncReminders(newer(pending([nudge('n1', { due_at: Date.now() + 2 * H }), nudge('n2')])));
+    expect(reports()).toHaveLength(1);
+    await syncReminders(newer(pending([nudge('n1')])));
+    expect(reports().map(([, body]) => body)).toEqual([{ device, ids: ['n1', 'n2'] }, { device, ids: ['n1'] }]);
+    // The device id is made once and kept.
+    expect(localStorage.getItem('flow_device')).toBe(device);
+  });
+
+  it('alarms false: every nudge alarm is cancelled and an empty set is posted once', async () => {
+    api.post.mockResolvedValue({ ok: true, drop: [] });
+    await syncReminders(newer(pending([nudge('n1')])));
+    LN.getPending.mockResolvedValue({ notifications: [{ id: 70, extra: { flow: true, kind: 'nudge', nudgeId: 'n1', sig: 'x' } }] });
+    await syncReminders(newer(pending([nudge('n1')], false)));
+    await syncReminders(newer(pending([nudge('n1')], false)));
+    expect(LN.cancel).toHaveBeenCalledWith({ notifications: [{ id: 70 }] });
+    expect(reports().map(([, body]) => body.ids)).toEqual([['n1'], []]);
+  });
+
+  it('drop cancels', async () => {
+    api.post.mockResolvedValue({ ok: true, drop: ['n2'] });
+    await syncReminders(newer(pending([nudge('n1'), nudge('n2', { due_at: Date.now() + 2 * H })])));
+    const n2 = LN.schedule.mock.calls.flatMap((c) => c[0].notifications).find((n) => n.extra.nudgeId === 'n2').id;
+    expect(LN.cancel).toHaveBeenLastCalledWith({ notifications: [{ id: n2 }] });
+    // What it holds now is what it reported, less the dropped: the same list again posts nothing more.
+    api.post.mockResolvedValue({ ok: true, drop: [] });
+    await syncReminders(newer(pending([nudge('n1')])));
+    expect(reports()).toHaveLength(1);
+  });
+
+  it('no connection: posted at the next sync; an older server (404) is not asked again until the set changes', async () => {
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await syncReminders(newer(pending([nudge('n1')])));
+    api.post.mockResolvedValue({ ok: true, drop: [] });
+    await syncReminders(newer(pending([nudge('n1')])));
+    expect(reports()).toHaveLength(2);
+    localStorage.removeItem('flow_alarms_reported');
+    api.post.mockRejectedValue(Object.assign(new Error('Not found'), { status: 404 }));
+    await syncReminders(newer(pending([nudge('n1')])));
+    await syncReminders(newer(pending([nudge('n1')])));
+    expect(reports()).toHaveLength(3);
+  });
+
+  it('nothing is reported to an older server without nudges, nor when the list could not be read; reminders off or no permission: none held', async () => {
+    api.post.mockResolvedValue({ ok: true, drop: [] });
+    await syncReminders(data());
+    await syncReminders(newer(null));
+    expect(reports()).toHaveLength(0);
+    setReminderPrefs({ enabled: false, minutes: 5, events: true });
+    await syncReminders({ ...newer(pending([nudge('n1')])), today: { now: Date.now(), can: { ...can, focus: false }, session: null } });
+    expect(reports().map(([, body]) => body.ids)).toEqual([[]]);
+    setReminderPrefs({ enabled: true, minutes: 5, events: true });
+    localStorage.removeItem('flow_alarms_reported');
+    LN.checkPermissions.mockResolvedValue({ display: 'denied' });
+    await syncReminders(newer(pending([nudge('n1')])));
+    expect(reports().map(([, body]) => body.ids)).toEqual([[], []]);
+  });
+});
