@@ -3,12 +3,15 @@
 // something changes; the app reloads it when the server says it changed (and at
 // least hourly), and on every such load we cancel what we set last time and
 // schedule the next 48h again, so a block that moved is never announced at its
-// old time.
+// old time. On a server with nudges (7a, `today.can.nudges`) the alarms are what
+// the server will say instead (nudges.js), and the page's own calculation is not
+// used: one set or the other, never both.
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { patch, post } from '@flow/api.js';
 import { fmtWhen, fmtMinutes } from '@flow/utils.js';
 import { upcomingItems, stableId } from './upcoming.js';
 import { SESSION_ID, SESSION_TYPES, syncSession, sessionAction } from './session.js';
+import { buildNudgeAlarms, handOverLead, NUDGE_TYPES, URGENT_CHANNEL } from './nudges.js';
 
 const PREFS_KEY = 'flow_reminders';
 const CHANNEL = 'flow-reminders';
@@ -26,6 +29,9 @@ const QUIET_CHANNEL = 'flow-quiet';
 const UNDO_TYPE = 'FLOW_UNDO';
 const UNDO_MS = 2 * 60 * 1000;
 const UNDO_OFFLINE = 'Flow could not reach your server. Nothing was changed.';
+// What Flow said back to a button of a nudge (7a): one quiet notification that replaces itself.
+const SAID_ID = 4;
+const NO_LONGER = 'That one no longer applies. Nothing was changed.';
 
 const DEFAULT_PREFS = { enabled: true, minutes: 5, events: true };
 
@@ -50,7 +56,45 @@ export async function ensureReminderPermission() {
 }
 
 let channelReady = false;
-async function ensureChannel() {
+let nudgesReady = false;
+/** The action types of every Flow notification before 7a. */
+const BASE_TYPES = [{
+  id: ACTION_TYPE,
+  actions: [
+    { id: 'done', title: '✓ Mark done' },
+    { id: 'snooze', title: 'Snooze 10 min' },
+  ],
+}, {
+  id: START_TYPE,
+  actions: [
+    { id: 'start', title: 'Start' },
+    { id: 'done', title: '✓ Mark done' },
+    { id: 'snooze', title: 'Snooze 10 min' },
+  ],
+}, {
+  id: UNDO_TYPE,
+  actions: [{ id: 'undo', title: 'Undo' }],
+}, ...SESSION_TYPES];
+
+/**
+ * The channels and buttons, set up once. On a server with nudges (`nudges`), once more: the channel
+ * of a fixed date at stake ("Fixed dates", the loudest, so the owner can tell it apart in Android's
+ * settings) and the buttons of a nudge, registered with the others (Android keeps the last list).
+ */
+async function ensureChannel({ nudges = false } = {}) {
+  await ensureBase();
+  if (!nudges || nudgesReady) return;
+  await LocalNotifications.createChannel({
+    id: URGENT_CHANNEL,
+    name: 'Fixed dates',
+    description: 'The last moment to start something with a fixed date, and a fixed date that no longer fits',
+    importance: 5,
+  }).catch(() => {});
+  await LocalNotifications.registerActionTypes({ types: [...BASE_TYPES, ...NUDGE_TYPES] }).catch(() => {});
+  nudgesReady = true;
+}
+
+async function ensureBase() {
   if (channelReady) return;
   await LocalNotifications.createChannel({
     id: CHANNEL,
@@ -64,25 +108,7 @@ async function ensureChannel() {
     description: 'A quiet line to take back what was just done from a reminder',
     importance: 2,
   }).catch(() => {});
-  await LocalNotifications.registerActionTypes({
-    types: [{
-      id: ACTION_TYPE,
-      actions: [
-        { id: 'done', title: '✓ Mark done' },
-        { id: 'snooze', title: 'Snooze 10 min' },
-      ],
-    }, {
-      id: START_TYPE,
-      actions: [
-        { id: 'start', title: 'Start' },
-        { id: 'done', title: '✓ Mark done' },
-        { id: 'snooze', title: 'Snooze 10 min' },
-      ],
-    }, {
-      id: UNDO_TYPE,
-      actions: [{ id: 'undo', title: 'Undo' }],
-    }, ...SESSION_TYPES],
-  }).catch(() => {});
+  await LocalNotifications.registerActionTypes({ types: BASE_TYPES }).catch(() => {});
   channelReady = true;
 }
 
@@ -164,19 +190,26 @@ export function syncReminders(data) {
   queue = queue
     .then(async () => {
       await askForPermissionOnce();
-      const pending = await LocalNotifications.getPending();
-      // Keep snoozes, the test notification, an offer to undo and the session; everything else is rebuilt.
-      const stale = pending.notifications.filter((n) => !n.extra?.snoozed && ![TEST_ID, UNDO_ID, SESSION_ID].includes(n.id));
-      if (stale.length) await LocalNotifications.cancel({ notifications: stale.map((n) => ({ id: n.id })) });
       const prefs = getReminderPrefs();
+      // A server with nudges (7a): its list, or, when it could not be read, the alarms already set.
+      const nudges = data.today?.can?.nudges === true;
+      const keep = nudges && !data.nudges;
+      await handOverLead(data, prefs);
+      const pending = await LocalNotifications.getPending();
+      // Keep the test notification, an offer to undo, what Flow said back and the session; snoozes
+      // (of the page's own reminders, before 7a) and, when the list could not be read, the nudges'
+      // own alarms. Everything else is rebuilt.
+      const stale = pending.notifications.filter((n) => ![TEST_ID, UNDO_ID, SESSION_ID, SAID_ID].includes(n.id)
+        && !(n.extra?.snoozed && !nudges) && !(keep && n.extra?.kind === 'nudge'));
+      if (stale.length) await LocalNotifications.cancel({ notifications: stale.map((n) => ({ id: n.id })) });
       const focus = data.today?.can?.focus === true;
       if (!prefs.enabled && !focus) return;
       const { display } = await LocalNotifications.checkPermissions();
       if (display !== 'granted') return;
-      await ensureChannel();
+      await ensureChannel({ nudges });
       if (focus) await syncSession(data.today, { ready: ensureChannel, channelId: QUIET_CHANNEL });
-      if (!prefs.enabled) return;
-      const notifications = buildReminders(data, prefs);
+      if (!prefs.enabled || keep) return;
+      const notifications = nudges ? buildNudgeAlarms(data.nudges, prefs) : buildReminders(data, prefs);
       if (notifications.length) await LocalNotifications.schedule({ notifications });
     })
     .catch((e) => console.warn('Flow reminders:', e));
@@ -243,10 +276,45 @@ async function undoFromNotification(notification) {
   }
 }
 
+/** What Flow said back, or why nothing was done, in one quiet notification that replaces itself. */
+async function sayBack(notification, body) {
+  await ensureChannel();
+  await LocalNotifications.schedule({
+    notifications: [{ id: SAID_ID, channelId: QUIET_CHANNEL, title: notification.title, body, autoCancel: true, extra: { flow: true, kind: 'said' } }],
+  }).catch(() => {});
+}
+
+/**
+ * A button of a nudge's alarm (7a): the answer is posted (POST /nudges/answer, via the phone) and the
+ * page reads again. Start hands over to the session's notification; Done offers undo as Mark done
+ * does; Not now and Let it slip say what Flow said back. An alarm for a nudge that no longer applies
+ * (withdrawn since the page last ran, or gone) says so plainly; offline says nothing was changed.
+ */
+async function answerFromPhone(actionId, notification) {
+  const { nudgeId } = notification.extra;
+  let reply;
+  try {
+    reply = await post('/nudges/answer', { id: nudgeId, verb: actionId, via: 'phone' });
+  } catch (e) {
+    const gone = e.status === 404 || e.code === 'task_closed';
+    await sayBack(notification, e instanceof TypeError ? UNDO_OFFLINE : gone ? NO_LONGER : e.message);
+    return;
+  } finally {
+    window.dispatchEvent(new Event('flow:refresh'));
+  }
+  if (reply.nudge?.status !== 'answered') await sayBack(notification, reply.said);
+  else if (actionId === 'done') await offerUndo(reply.journal).catch(() => {});
+  else if (actionId === 'not_now' || actionId === 'let_slip') await sayBack(notification, reply.said);
+}
+
 /** Handles taps on the notification's action buttons. */
 export function listenForReminderActions() {
   return LocalNotifications.addListener('localNotificationActionPerformed', async ({ actionId, notification }) => {
     const extra = notification.extra || {};
+    if (extra.kind === 'nudge') {
+      if ((extra.verbs ?? []).includes(actionId)) await answerFromPhone(actionId, notification);
+      return;
+    }
     if (await sessionAction(actionId, notification, { ready: ensureChannel, channelId: QUIET_CHANNEL, offerUndo })) return;
     if (actionId === 'undo' && extra.journalId) {
       await undoFromNotification(notification);

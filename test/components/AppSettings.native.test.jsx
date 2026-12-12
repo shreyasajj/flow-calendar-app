@@ -138,3 +138,24 @@ describe('<AppSettings> leaving the server on Android', () => {
     vi.unstubAllGlobals();
   });
 });
+
+// A1 (7a): on a server with nudges the server says when (its lead, handed over once by the sync):
+// the phone's "minutes before" is shown only against an older server.
+describe('<AppSettings> reminders against a server with nudges', () => {
+  it('minutes before is shown only against an older server', () => {
+    localStorage.setItem('flow_snapshot', JSON.stringify({ ...snapshot, today: { can: { nudges: true } } }));
+    const { unmount } = render(<AppSettings notify={vi.fn()} />);
+    expect(screen.queryByLabelText('Minutes before')).toBeNull();
+    expect(screen.getByText(/when Flow has something worth saying/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Also before calendar events')).toBeInTheDocument();
+    unmount();
+    localStorage.setItem('flow_snapshot', JSON.stringify({ ...snapshot, today: { can: { focus: true } } }));
+    const { unmount: again } = render(<AppSettings notify={vi.fn()} />);
+    expect(screen.getByLabelText('Minutes before')).toHaveValue('5');
+    again();
+    // A saved load that cannot be read is no newer server.
+    localStorage.setItem('flow_snapshot', '{broken');
+    render(<AppSettings notify={vi.fn()} />);
+    expect(screen.getByLabelText('Minutes before')).toBeInTheDocument();
+  });
+});
