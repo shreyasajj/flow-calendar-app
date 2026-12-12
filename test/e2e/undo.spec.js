@@ -203,8 +203,9 @@ test.describe('Against a server from before 6a', () => {
 
   test('no undo line, no Changes in Settings, no reset link and no Take it; the rest still works', async ({ page, request }) => {
     server = await freshServer(request, { serverDir: path.resolve(oldDir) });
-    // Really a server from before 6a (an older one still has Today: else the pairs of today.spec.js apply).
-    expect((await server.fetch('/autonomy')).status()).toBe(404);
+    // Really a server from before 6a (an older one still has Today: else the pairs of today.spec.js
+    // apply). E2E_OLD_SERVER_DIR may name a later server (6a, for the pair of 6b): then this pair has nothing to check.
+    test.skip((await server.fetch('/autonomy')).status() !== 404, 'E2E_OLD_SERVER_DIR is a server from 6a on');
     test.skip((await server.fetch('/today')).status() === 404, 'E2E_OLD_SERVER_DIR is a server from before P5');
     if ((await server.api('/day')).shape.on) await server.api('/day/start', { method: 'POST', data: { source: 'button' } });
     const { task } = await server.api('/tasks', { method: 'POST', data: { title: 'Plain old task', duration_minutes: 30 } });
@@ -229,6 +230,7 @@ test.describe('Against a server from before 6a', () => {
 
   test('the Reset my day shortcut does nothing, and the address is tidied', async ({ page, request }) => {
     server = await freshServer(request, { serverDir: path.resolve(oldDir) });
+    test.skip((await server.fetch('/autonomy')).status() !== 404, 'E2E_OLD_SERVER_DIR is a server from 6a on');
     await connectAndSignIn(page, server.url);
     await page.goto('/?action=reset-day');
     await expect(page.locator('.app')).toBeVisible();
