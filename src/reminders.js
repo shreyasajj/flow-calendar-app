@@ -6,7 +6,7 @@
 // old time.
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { patch, post } from '@flow/api.js';
-import { fmtWhen } from '@flow/utils.js';
+import { fmtWhen, fmtMinutes } from '@flow/utils.js';
 import { upcomingItems, stableId } from './upcoming.js';
 import { SESSION_ID, SESSION_TYPES, syncSession, sessionAction } from './session.js';
 
@@ -254,7 +254,17 @@ export function listenForReminderActions() {
       // Start (6b): the session's own notification takes over once the page has read the plan
       // again; no offer to undo (the session's notification is the control).
       try {
-        await post('/focus/start', { task_id: extra.taskId });
+        const reply = await post('/focus/start', { task_id: extra.taskId });
+        // Another session was running: what it stopped is said, as on the page and by voice.
+        if (reply?.ended?.ended_how === 'switched') {
+          await ensureChannel();
+          await LocalNotifications.schedule({
+            notifications: [{
+              id: stableId(`switched:${reply.ended.id}`), channelId: QUIET_CHANNEL, autoCancel: true,
+              title: `Started “${extra.title || 'task'}”`, body: `Stopped “${reply.ended.title}” after ${fmtMinutes(reply.ended.active_minutes)}.`,
+            }],
+          }).catch(() => {});
+        }
       } catch (e) {
         await ensureChannel();
         await LocalNotifications.schedule({

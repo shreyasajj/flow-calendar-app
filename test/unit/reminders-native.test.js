@@ -318,6 +318,14 @@ describe('Start from a reminder, and the session notification (a server from 6b 
     expect(LN.schedule).not.toHaveBeenCalled();
   });
 
+  it('Start while another session runs says what it stopped, in a notification of its own', async () => {
+    api.post.mockResolvedValue({ session, ended: { id: 's0', title: 'Email', ended_how: 'switched', active_minutes: 25 }, journal: { id: 'j1', summary: 'Started', undoable: true } });
+    await tapAction()('start', taskNotification);
+    const n = LN.schedule.mock.calls[0][0].notifications[0];
+    expect(n).toMatchObject({ title: 'Started “Deep work”', body: 'Stopped “Email” after 25 min.', autoCancel: true });
+    expect(n.id).not.toBe(3);
+  });
+
   it('offline says so; a refusal says the server\'s words; a reminder without a title still names a task', async () => {
     api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await tapAction()('start', taskNotification);
