@@ -89,13 +89,15 @@ let nextPort = 3990 + 200 * Number(process.env.TEST_PARALLEL_INDEX ?? 0);
  * suite runs against). `upgraded`: the database is one from before P4 (schema 6, with settings
  * saved), so this version's migration treats it as an existing one: day shape off, the offer made.
  * `tz`: the zone the server runs and plans in (default UTC); the browser's `timezoneId` should match.
- * Returns { url, api(path, { method, data }) → JSON of a success, fetch(path, …) → the response, stop() };
+ * `env`: more of the server's environment (e.g. TICK_MS, how often its clock passes).
+ * Returns { url, api(path, { method, data }) → JSON of a success, fetch(path, …) → the response,
+ * write(fn) → fn(db) on the server's own database, opened beside it and closed after, stop() };
  * call stop() when done.
  */
-export async function startServer(request, { serverDir = E2E.serverDir, upgraded = false, tz = 'UTC' } = {}) {
+export async function startServer(request, { serverDir = E2E.serverDir, upgraded = false, tz = 'UTC', env = {} } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-e2e-own-'));
+  const { default: Database } = await import(pathToFileURL(createRequire(path.join(serverDir, 'server/package.json')).resolve('better-sqlite3')).href);
   if (upgraded) {
-    const { default: Database } = await import(pathToFileURL(createRequire(path.join(serverDir, 'server/package.json')).resolve('better-sqlite3')).href);
     const { migrate } = await import(pathToFileURL(path.join(serverDir, 'server/src/migrate.js')).href);
     const { MIGRATIONS } = await import(pathToFileURL(path.join(serverDir, 'server/src/migrations/index.js')).href);
     const db = new Database(path.join(dataDir, 'flow.db'));
@@ -109,7 +111,7 @@ export async function startServer(request, { serverDir = E2E.serverDir, upgraded
   const child = spawn(process.execPath, [path.join(serverDir, 'server/src/index.js')], {
     env: {
       ...process.env, DATA_DIR: dataDir, HOST: '127.0.0.1', PORT: String(port), APP_PASSWORD: E2E.password,
-      CORS_ORIGINS: E2E.appOrigin, TZ: tz, RATE_LIMIT_PER_MINUTE: '10000',
+      CORS_ORIGINS: E2E.appOrigin, TZ: tz, RATE_LIMIT_PER_MINUTE: '10000', ...env,
     },
     stdio: 'ignore',
   });
@@ -137,5 +139,13 @@ export async function startServer(request, { serverDir = E2E.serverDir, upgraded
     expect(res.ok(), `${options.method ?? 'GET'} ${p} → ${res.status()}`).toBeTruthy();
     return res.json();
   };
-  return { url, api: call, fetch: fetchApi, stop };
+  const write = (fn) => {
+    const db = new Database(path.join(dataDir, 'flow.db'));
+    try {
+      return fn(db);
+    } finally {
+      db.close();
+    }
+  };
+  return { url, api: call, fetch: fetchApi, write, stop };
 }
