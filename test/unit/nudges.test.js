@@ -17,7 +17,7 @@ const ACTIONS = {
 const nudge = (id, over = {}) => ({
   id, kind: 'up_next', level: 1, status: 'pending', quiet: false, subject: { type: 'task', id: 't1', title: 'Report' },
   title: 'Up next', body: 'Your next block starts at 2 PM.', detail: '‘Report’ 2 PM to 4 PM. Due Friday 12 PM.', reason: [], actions: ACTIONS.task,
-  due_at: NOW + H, expires_at: NOW + 2 * H, sent_at: null, answered_at: null, answer: null, answered_via: null, read: false, estimated: false, ...over,
+  due_at: NOW + H, expires_at: NOW + 100 * H, sent_at: null, answered_at: null, answer: null, answered_via: null, read: false, estimated: false, ...over,
 });
 const pending = (nudges, over = {}) => ({ now: NOW, alarms: true, lead_minutes: 5, nudges, ...over });
 
@@ -40,10 +40,11 @@ describe('buildNudgeAlarms', () => {
     expect(out[3].extra).toEqual({ flow: true, kind: 'nudge', nudgeId: 'n3', verbs: ['start', 'let_slip'], title: 'The last moment to start' });
   });
 
-  it('a held nudge rings when it is released; one held with no end is not set', () => {
+  it('a held nudge rings when it is released; one held with no end, or released after it no longer applies, is not set', () => {
     const out = buildNudgeAlarms(pending([
       nudge('h1', { status: 'held', due_at: NOW - H, held: { why: 'night', until: NOW + 30 * MIN } }),
       nudge('h2', { status: 'held', due_at: NOW - H, held: { why: 'not_workable', until: null } }),
+      nudge('h3', { status: 'held', due_at: NOW - H, held: { why: 'session', until: NOW + 3 * H }, expires_at: NOW + 2 * H }),
     ]), PREFS, NOW);
     expect(out.map((a) => [a.extra.nudgeId, a.schedule.at.getTime()])).toEqual([['h1', NOW + 30 * MIN]]);
   });

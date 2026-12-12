@@ -35,14 +35,15 @@ const ringsAt = (n) => (n.status === 'held' ? n.held?.until ?? null : n.due_at);
 /**
  * Pure: the alarms for `pending` (GET /nudges/pending), at most sixty, soonest first. None when the
  * server says another channel delivers them (`alarms: false`) or reminders are off; with event
- * reminders off, leaving for an event is left out. Nothing in the next thirty seconds.
+ * reminders off, leaving for an event is left out. Nothing in the next thirty seconds, and nothing
+ * that would ring once it no longer applies (`expires_at`).
  */
 export function buildNudgeAlarms(pending, prefs, now = Date.now()) {
   if (!pending?.alarms || !Array.isArray(pending.nudges) || !prefs.enabled) return [];
   return pending.nudges
     .filter((n) => prefs.events !== false || !(n.kind === 'leave' && n.subject?.type === 'event'))
     .map((n) => [n, ringsAt(n)])
-    .filter(([, at]) => at !== null && at > now + SOON_MS)
+    .filter(([n, at]) => at !== null && at > now + SOON_MS && at < n.expires_at)
     .sort(([, a], [, b]) => a - b)
     .slice(0, MAX_PENDING)
     .map(([n, at]) => {

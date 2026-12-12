@@ -384,7 +384,7 @@ describe('alarms from what Flow will say (a server from 7a on)', () => {
     id, kind: 'start', level: 1, status: 'pending', subject: { type: 'task', id: 'a', title: 'Deep work' }, title: 'A good time to start',
     body: 'Something with a date is best started now.', detail: '‘Deep work’ is due Friday 12 PM. Starting now leaves room to spare.',
     actions: [{ verb: 'start', title: 'Start' }, { verb: 'not_now', title: 'Not now' }, { verb: 'done', title: 'Done' }],
-    due_at: Date.now() + H, expires_at: Date.now() + 2 * H, reason: [], ...over,
+    due_at: Date.now() + H, expires_at: Date.now() + 4 * H, reason: [], ...over,
   });
   const newer = (nudges) => ({ ...data(), today: { now: Date.now(), can, session: null }, nudges });
   const pending = (list) => ({ now: Date.now(), alarms: true, lead_minutes: 5, nudges: list });
