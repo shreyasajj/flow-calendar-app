@@ -287,7 +287,7 @@ test.describe('Against a server from 6b', () => {
     await installNativeShell(page);
     server = await fresh(request, { serverDir: path.resolve(oldDir) });
     const today = await server.api('/today');
-    test.skip(today.can?.focus !== true, 'E2E_OLD_SERVER_DIR is not a server from 6b');
+    test.skip(today.can?.focus !== true || today.can?.nudges === true, 'E2E_OLD_SERVER_DIR is not a server from 6b');
     expect(today.can.nudges).toBeUndefined();
     expect((await server.fetch('/nudges')).status()).toBe(404);
     await server.api('/tasks', { method: 'POST', data: { title: 'Plain old task', duration_minutes: 60, category: category() } });
