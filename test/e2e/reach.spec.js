@@ -66,7 +66,7 @@ test.describe('When Flow is closed, against a server from 7b', () => {
     await connectAndSignIn(page, server.url);
     await openSettings(page);
     const f = fold(page);
-    await expect(f.getByRole('status').first()).toHaveText('Home Assistant: Off.');
+    await expect(f.getByRole('status').first()).toHaveText('Home Assistant: Not set up.');
     await expect(f.getByLabel("Send Flow's reminders through Home Assistant")).toBeDisabled();
     await f.getByLabel("Home Assistant's address").fill(ha.url);
     await f.getByLabel(/^Token/).fill(HA_TOKEN);
@@ -91,7 +91,7 @@ test.describe('When Flow is closed, against a server from 7b', () => {
     expect(await pressed.json()).toEqual({ ok: true, already: false, said: 'Flow heard that.' });
     await expect(f.getByText('The buttons work.')).toBeVisible({ timeout: 15000 });
     await f.getByLabel("Send Flow's reminders through Home Assistant").click();
-    await expect(f.getByRole('status').first()).toHaveText('Home Assistant: Working.');
+    await expect(f.getByRole('status').first()).toHaveText("Home Assistant: Home Assistant accepts Flow's messages.");
     const channel = await server.api('/nudges/channel');
     expect([channel.home_assistant.enabled, channel.home_assistant.state, channel.home_assistant.relay_ok_at > 0]).toEqual([true, 'ok', true]);
     expect((await server.api('/nudges/pending')).alarms).toBe(false);
@@ -109,6 +109,10 @@ test.describe('When Flow is closed, against a server from 7b', () => {
     await expect(f.getByText('Home Assistant refused the token.')).toBeVisible();
     await expect(f.getByLabel('Notify service')).toHaveCount(0);
     await f.getByLabel("Home Assistant's address").fill('http://127.0.0.1:9');
+    await f.getByRole('button', { name: 'Find my phone' }).click();
+    // A token given for one address is never sent to another (review H1): it is asked for again.
+    await expect(f.getByText('Paste the token again for the new address.')).toBeVisible();
+    await f.getByLabel(/^Token/).fill('test-token');
     await f.getByRole('button', { name: 'Find my phone' }).click();
     await expect(f.getByText('Flow could not reach that address.')).toBeVisible();
     // Only when the list cannot be read is the service typed in; then the test says the same.
