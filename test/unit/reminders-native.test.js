@@ -577,6 +577,15 @@ describe('the phone says which alarms it holds (a server from 7b on)', () => {
     expect(reports().map(([, body]) => body.ids)).toEqual([['n1'], []]);
   });
 
+  it('the channel off again (alarms true): the alarms come back at the next sync and the set is told', async () => {
+    api.post.mockResolvedValue({ ok: true, drop: [] });
+    await syncReminders(newer(pending([nudge('n1')], false)));
+    expect(LN.schedule).not.toHaveBeenCalled();
+    await syncReminders(newer(pending([nudge('n1')])));
+    expect(LN.schedule.mock.calls.flatMap((c) => c[0].notifications).map((n) => n.extra.nudgeId)).toEqual(['n1']);
+    expect(reports().map(([, body]) => body.ids)).toEqual([[], ['n1']]);
+  });
+
   it('drop cancels', async () => {
     api.post.mockResolvedValue({ ok: true, drop: ['n2'] });
     await syncReminders(newer(pending([nudge('n1'), nudge('n2', { due_at: Date.now() + 2 * H })])));

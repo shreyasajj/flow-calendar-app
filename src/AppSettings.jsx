@@ -55,6 +55,8 @@ function RemindersSection({ notify }) {
   const [prefs, setPrefs] = useState(getReminderPrefs);
   // A server with nudges (7a) says what is worth a reminder and when, for every device: no minutes here.
   const [nudges] = useState(() => lastLoad()?.today?.can?.nudges === true);
+  // While Home Assistant delivers (7b: the server's list says `alarms: false`), this phone sets none.
+  const [delivered] = useState(() => nudges && lastLoad()?.nudges?.alarms === false);
 
   // The plugin can throw (e.g. notifications unavailable); treat that as blocked.
   const permitted = () => ensureReminderPermission().catch(() => false);
@@ -81,6 +83,7 @@ function RemindersSection({ notify }) {
           ? 'A notification on this phone when Flow has something worth saying: when to leave, when owed work begins, the last moment that keeps a fixed date.'
           : 'A notification on this phone before each auto-scheduled block, so you know what to work on next.'}
       </p>
+      {delivered && <p className="hint">Home Assistant delivers Flow's reminders on this phone.</p>}
       <label className="workday-toggle">
         <input type="checkbox" checked={prefs.enabled} onChange={(e) => update({ enabled: e.target.checked })} />
         Remind me before blocks

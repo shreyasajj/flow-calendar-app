@@ -159,3 +159,21 @@ describe('<AppSettings> reminders against a server with nudges', () => {
     expect(screen.getByLabelText('Minutes before')).toBeInTheDocument();
   });
 });
+
+// A4 (7b): while Home Assistant delivers (the last load's `nudges.alarms` is false) the phone sets no
+// alarm of its own, and says so in one line.
+describe('<AppSettings> while Home Assistant delivers', () => {
+  it('one line says so; with the phone\'s own alarms, or an older server, there is none', () => {
+    const line = "Home Assistant delivers Flow's reminders on this phone.";
+    localStorage.setItem('flow_snapshot', JSON.stringify({ ...snapshot, today: { can: { nudges: true } }, nudges: { alarms: false, nudges: [] } }));
+    const { unmount } = render(<AppSettings notify={vi.fn()} />);
+    expect(screen.getByText(line)).toBeInTheDocument();
+    unmount();
+    for (const snap of [{ ...snapshot, today: { can: { nudges: true } }, nudges: { alarms: true, nudges: [] } }, { ...snapshot, today: { can: { nudges: true } }, nudges: null }, snapshot]) {
+      localStorage.setItem('flow_snapshot', JSON.stringify(snap));
+      const { unmount: done } = render(<AppSettings notify={vi.fn()} />);
+      expect(screen.queryByText(line)).toBeNull();
+      done();
+    }
+  });
+});
