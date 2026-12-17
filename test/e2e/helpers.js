@@ -115,6 +115,13 @@ export async function findBlock(page, title) {
 // Each worker of a parallel run has ports of its own: two workers counting from the same port would
 // find each other's server answering, and share it.
 let nextPort = 3990 + 200 * Number(process.env.TEST_PARALLEL_INDEX ?? 0);
+// Ports Chrome refuses to open (net::ERR_UNSAFE_PORT) in the range the counter walks: a server there
+// answers the suite's own requests, but the page says "Could not connect".
+const UNSAFE_PORTS = new Set([4045, 4190, 4369, 5060, 5061]);
+function takePort() {
+  while (UNSAFE_PORTS.has(nextPort)) nextPort += 1;
+  return nextPort++;
+}
 
 /**
  * A Flow server of its own for one test, on a fresh database: for what can happen once per server
@@ -139,7 +146,7 @@ export async function startServer(request, { serverDir = E2E.serverDir, upgraded
     db.prepare("INSERT INTO settings (key, value) VALUES ('seeded', '1')").run(); // no sample tasks, as on a real one
     db.close();
   }
-  const port = nextPort++;
+  const port = takePort();
   const url = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, [path.join(serverDir, 'server/src/index.js')], {
     env: {
