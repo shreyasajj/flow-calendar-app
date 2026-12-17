@@ -113,7 +113,9 @@ test.describe('Today against a server from P5 on', () => {
     const shown = page.locator('section.today .today-action');
     await expect(shown).toBeVisible();
     if (answer.next_action.kind === 'task') {
-      await expect(shown).toHaveText(answer.next_action.title);
+      // A server with focus sessions (6b on) puts Start beside a task's title: the line is the title, then Start.
+      const title = answer.next_action.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      await expect(shown).toHaveText(new RegExp(`^${title}( Start)?$`));
       expect(reply.spoken).toContain(answer.next_action.title);
     } else {
       expect(reply.spoken.length).toBeGreaterThan(0);
