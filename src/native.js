@@ -74,6 +74,8 @@ function launchUrlFor({ modal, text }) {
   if (modal === 'start-day') return '/?action=start-day';
   if (modal === 'reset-day') return '/?action=reset-day';
   if (modal === 'today') return '/?view=today';
+  // 9a: Remembered with its field focused; the page opens the dialog instead on an older server.
+  if (modal === 'remember') return '/?do=remember';
   return null;
 }
 

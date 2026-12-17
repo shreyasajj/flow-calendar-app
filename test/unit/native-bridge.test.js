@@ -299,6 +299,29 @@ describe('setupNative', () => {
     window.history.replaceState(null, '', '/');
   });
 
+  it('a request to remember opens the page\'s remember link at launch, and reaches the running page as flow:open (9a)', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'remember' });
+    await start();
+    // The page opens Remembered against a server with memory, and the dialog against an older one.
+    expect(window.location.search).toBe('?do=remember');
+    expect(cap.setPlatform).not.toHaveBeenCalledWith({ launch: 'remember' });
+    const onOpen = listener(cap.FlowIntent.addListener, 'open');
+    const seen = [];
+    const record = (e) => seen.push(e.detail);
+    window.addEventListener('flow:open', record);
+    onOpen({ modal: 'remember' });
+    window.removeEventListener('flow:open', record);
+    expect(seen).toEqual([{ modal: 'remember' }]);
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('a shared text still arrives held for the dialog, where Remember this is beside Save for later', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'voice', text: 'remember that the tide is at 6' });
+    await start();
+    expect(window.location.search).toBe('?share=remember%20that%20the%20tide%20is%20at%206');
+    window.history.replaceState(null, '', '/');
+  });
+
   it('an unknown launch request changes nothing', async () => {
     for (const pending of [{ modal: 'calendar' }, {}, null]) {
       cap.FlowIntent.getPending.mockResolvedValue(pending);
