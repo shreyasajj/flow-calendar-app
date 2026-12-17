@@ -182,3 +182,28 @@ export async function startServer(request, { serverDir = E2E.serverDir, upgraded
   };
   return { url, api: call, fetch: fetchApi, write, stop };
 }
+
+/** Open the dialog (the sidebar's Voice add on a desktop, the microphone on a phone), unless it is open. */
+export async function openDialog(page) {
+  if (await page.locator('.voice-modal').count()) return;
+  await (isPhone(page) ? page.locator('.bottom-nav .mic-fab') : page.locator('.sidebar').getByRole('button', { name: '🎤 Voice add' })).click();
+  await expect(page.locator('.voice-modal')).toBeVisible();
+}
+
+/** Type `words` in the dialog and send them (its first button, or Reply once a thread is shown). */
+export async function askFlow(page, words) {
+  await openDialog(page);
+  const dialog = page.locator('.voice-modal');
+  await dialog.getByRole('textbox').fill(words);
+  await dialog.getByRole('button', { name: /Create with AI|^Reply$/ }).click();
+  return dialog;
+}
+
+/** Open the Inbox's Remembered tab (a server from 9a on, `can.memory`), the same way on a desktop and a phone. */
+export async function openRemembered(page) {
+  await openTasks(page);
+  await page.locator('.tasks-view').getByRole('button', { name: /^Inbox/ }).click();
+  await page.getByRole('tab', { name: 'Remembered' }).click();
+  await expect(page.locator('.remembered')).toBeVisible();
+  return page.locator('.inbox-panel');
+}
