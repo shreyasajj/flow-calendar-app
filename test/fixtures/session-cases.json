@@ -1,5 +1,5 @@
 {
-  "about": "The session's notification as the page draws it (src/session.js sessionNotification), for A7's Java test to draw the same. Times are epoch ms; in a title or body, {until}, {paused_at} stand for that time on the phone's clock (as the page says a time today), and {now} is as_of.",
+  "about": "The session's notification as the page draws it (src/session.js sessionNotification), for A7's Java test to draw the same. Times are epoch ms; in a title or body, {until}, {paused_at} stand for that time on the phone's clock (as the page says a time today), and {now} is as_of. A session from a server with projects (8a) carries resume_next (null when nothing was noted); one from an older server has no such key.",
   "cases": [
     {
       "name": "running",
@@ -30,6 +30,18 @@
       "session": { "id": "f1", "title": "Write report", "state": "running", "pause_kind": null, "started_at": 1893999600000, "until": 1894008600000, "paused_at": null, "active_minutes": 72, "step_minutes": 30, "held": true, "as_of": 1894003920000 },
       "refusal": { "ok": false, "code": "not_feasible", "verdict": "no", "stop": { "at": 1894008600000, "kind": "sleep" }, "late": [], "largest": null },
       "notification": { "title": "Write report · until {until}", "body": "Not now: it is bedtime at {stop}.", "actionTypeId": "FLOW_SESSION", "ongoing": true, "autoCancel": false }
+    },
+    {
+      "name": "running, with where it was left (8a)",
+      "session": { "id": "f1", "title": "Write report", "state": "running", "pause_kind": null, "started_at": 1893999600000, "until": 1894008600000, "paused_at": null, "active_minutes": 72, "step_minutes": 30, "held": true, "as_of": 1894003920000, "resume_next": "Next time I need to send it to Sam" },
+      "refusal": null,
+      "notification": { "title": "Write report · until {until}", "body": "Last time: Next time I need to send it to Sam", "actionTypeId": "FLOW_SESSION", "ongoing": true, "autoCancel": false }
+    },
+    {
+      "name": "paused, against a server with projects (8a)",
+      "session": { "id": "f1", "title": "Write report", "state": "paused", "pause_kind": "pause", "started_at": 1893999600000, "until": 1894008600000, "paused_at": 1894003800000, "active_minutes": 70, "step_minutes": 30, "held": true, "as_of": 1894003920000, "resume_next": null },
+      "refusal": null,
+      "notification": { "title": "Write report · paused since {paused_at}", "body": "Held until {until}", "actionTypeId": "FLOW_SESSION_PAUSED_NOTE", "ongoing": true, "autoCancel": false }
     }
   ]
 }

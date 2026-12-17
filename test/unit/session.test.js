@@ -182,3 +182,71 @@ describe('the buttons of the session notification', () => {
     expect(api.post).not.toHaveBeenCalled();
   });
 });
+
+describe('where it was left, and a note from the notification (a server from 8a on, can.projects)', () => {
+  const CAN8 = { undo: true, reset: true, take: true, focus: true, projects: true };
+  const resume = { checkpoint_id: 'c1', at: at(11), text: 'Wrote the intro. Next time I need to send it to Sam.', next: 'Next time I need to send it to Sam', said: '…' };
+  const today8 = (over = {}, s = {}) => today({ can: CAN8, session: session({ resume, ...s }), ...over });
+  const paused8 = (s = {}) => sessionNotification(sessionPayload(today8({}, { state: 'paused', pause_kind: 'pause', paused_at: at(13, 30), ...s })), { channelId: 'flow-quiet' });
+
+  it('the body says where it was left when the server sends it, and "Focus session" otherwise', () => {
+    expect(sessionPayload(today8()).resume_next).toBe('Next time I need to send it to Sam');
+    expect(sessionNotification(sessionPayload(today8())).body).toBe('Last time: Next time I need to send it to Sam');
+    // No next step: the note's first twelve words.
+    const long = { ...resume, next: null, text: 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen' };
+    expect(sessionPayload(today8({}, { resume: long })).resume_next).toBe('one two three four five six seven eight nine ten eleven twelve…');
+    expect(sessionPayload(today8({}, { resume: { ...resume, next: null, text: 'Short note.' } })).resume_next).toBe('Short note.');
+    // Nothing noted: as before.
+    expect(sessionPayload(today8({}, { resume: undefined })).resume_next).toBeNull();
+    expect(sessionNotification(sessionPayload(today8({}, { resume: undefined }))).body).toBe('Focus session');
+    // An older server: the payload has no such key and the body is as it was.
+    expect(sessionPayload(today({ session: session({ resume }) }))).not.toHaveProperty('resume_next');
+    expect(sessionNotification(sessionPayload(today({ session: session({ resume }) }))).body).toBe('Focus session');
+  });
+
+  it('the paused notification has Note only against a server with projects', () => {
+    expect(paused8().actionTypeId).toBe('FLOW_SESSION_PAUSED_NOTE');
+    expect(SESSION_TYPES.find((t) => t.id === 'FLOW_SESSION_PAUSED_NOTE').actions).toEqual([
+      { id: 'session_resume', title: 'Resume' }, { id: 'session_done', title: 'Done' }, { id: 'session_note', title: 'Note', input: true },
+    ]);
+    const older = sessionNotification(sessionPayload(today({ session: session({ state: 'paused', pause_kind: 'pause', paused_at: at(13, 30) }) })));
+    expect(older.actionTypeId).toBe('FLOW_SESSION_PAUSED');
+    expect(SESSION_TYPES.find((t) => t.id === 'FLOW_SESSION_PAUSED').actions.map((a) => a.title)).toEqual(['Resume', 'Done']);
+  });
+
+  it('a note typed on the notification is posted with the session\'s id, then said kept in a quiet notification', async () => {
+    api.post.mockResolvedValueOnce({ id: 'c2', text: 'Halfway.', journal: { id: 'j9', summary: 'Note kept for ‘Launch’', undoable: true } });
+    const seen = refresh();
+    expect(await sessionAction('session_note', paused8(), { ...deps(), inputValue: '  Halfway.  ' })).toBe(true);
+    expect(api.post).toHaveBeenCalledWith('/checkpoints', { session_id: 'f1', text: 'Halfway.', source: 'phone' });
+    const n = LN.schedule.mock.calls[0][0].notifications[0];
+    expect(n).toMatchObject({ channelId: 'flow-quiet', autoCancel: true, title: 'Write report', body: 'Kept for ‘Write report’.' });
+    expect(n.id).not.toBe(SESSION_ID);
+    expect(seen).toHaveBeenCalled();
+  });
+
+  it('no text given opens the note field', async () => {
+    const opened = vi.fn();
+    window.addEventListener('flow:open', opened, { once: true });
+    expect(await sessionAction('session_note', paused8(), { ...deps(), inputValue: '   ' })).toBe(true);
+    expect(opened.mock.calls[0][0].detail).toEqual({ modal: 'checkpoint' });
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it('offline: the words come back in a notification and nothing is posted twice', async () => {
+    let fail;
+    api.post.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new TypeError('Failed to fetch')); }));
+    const first = sessionAction('session_note', paused8(), { ...deps(), inputValue: 'Halfway.' });
+    // The same words again while the first is on its way (a double tap): not sent again.
+    expect(await sessionAction('session_note', paused8(), { ...deps(), inputValue: 'Halfway.' })).toBe(true);
+    fail();
+    await first;
+    expect(api.post).toHaveBeenCalledTimes(1);
+    const n = LN.schedule.mock.calls[0][0].notifications[0];
+    expect(n.body).toBe('Flow could not reach your server. Your note was not kept: Halfway.');
+    // A refusal says so too, with the words.
+    api.post.mockRejectedValueOnce(Object.assign(new Error('Invalid text'), { status: 400 }));
+    await sessionAction('session_note', paused8(), { ...deps(), inputValue: 'Again.' });
+    expect(LN.schedule.mock.calls[1][0].notifications[0].body).toBe('Flow did not keep your note (Invalid text): Again.');
+  });
+});

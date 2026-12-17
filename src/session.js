@@ -9,13 +9,28 @@ import { stableId } from './upcoming.js';
 
 /** The session's notification: one fixed id, replaced in place. */
 export const SESSION_ID = 3;
-/** Its action types: running, paused, and after a refusal when a shorter extension fits. */
+/**
+ * Its action types: running, paused, and after a refusal when a shorter extension fits. Paused
+ * against a server with projects (8a), a third button, Note, takes a line of text on the
+ * notification (`input`: the plugin's Android code adds a RemoteInput; read there, not tried on a device).
+ */
 export const SESSION_TYPES = [
   { id: 'FLOW_SESSION', actions: [{ id: 'session_done', title: 'Done' }, { id: 'session_extend', title: '+30 min' }, { id: 'session_pause', title: 'Pause' }] },
   { id: 'FLOW_SESSION_PAUSED', actions: [{ id: 'session_resume', title: 'Resume' }, { id: 'session_done', title: 'Done' }] },
+  { id: 'FLOW_SESSION_PAUSED_NOTE', actions: [{ id: 'session_resume', title: 'Resume' }, { id: 'session_done', title: 'Done' }, { id: 'session_note', title: 'Note', input: true }] },
   { id: 'FLOW_SESSION_FITS', actions: [{ id: 'session_fits', title: 'What fits' }, { id: 'session_done', title: 'Done' }] },
 ];
 const OFFLINE = 'Flow could not reach your server. Nothing was changed.';
+/** Words of a note shown on the phone when it has no next step. */
+const RESUME_WORDS = 12;
+
+/** Where the session's task was left, as the phone shows it: the resume's next step, else its first twelve words ("…" when cut); null without one. */
+function resumeNext(resume) {
+  if (!resume) return null;
+  if (resume.next) return resume.next;
+  const words = String(resume.text ?? '').trim().split(/\s+/);
+  return words.length > RESUME_WORDS ? `${words.slice(0, RESUME_WORDS).join(' ')}…` : words.join(' ');
+}
 
 /**
  * What the widget is told of the session (`FlowWidget.update({ …, session })`), or null: none
@@ -28,6 +43,8 @@ export function sessionPayload(today) {
   return {
     id: s.id, title: s.title, state: s.state, pause_kind: s.pause_kind ?? null, started_at: s.started_at, until: s.until ?? null,
     paused_at: s.paused_at ?? null, active_minutes: s.active_minutes, step_minutes: s.step_minutes, held: Boolean(s.held), as_of: today.now,
+    // 8a (`can.projects`): where its task was left; an older server's payload has no such key.
+    ...(today.can.projects === true ? { resume_next: resumeNext(s.resume) } : {}),
   };
 }
 
@@ -43,9 +60,10 @@ export function sessionNotification(session, { refusal = null, channelId } = {})
   const at = (ts) => fmtWhen(ts, session.as_of);
   const paused = session.state === 'paused';
   const why = refusal && describeRefusal(refusal, session.as_of);
-  let body = paused ? (session.held && session.until ? `Held until ${at(session.until)}` : 'Its time is free again') : 'Focus session';
+  let body = paused ? (session.held && session.until ? `Held until ${at(session.until)}` : 'Its time is free again') : (session.resume_next ? `Last time: ${session.resume_next}` : 'Focus session');
   if (why) body = why.fits ? `${why.said} ${why.fits} min would fit.` : why.said;
-  let actionTypeId = paused ? 'FLOW_SESSION_PAUSED' : 'FLOW_SESSION';
+  // A server with projects (the payload has resume_next) gives the paused notification its Note.
+  let actionTypeId = paused ? ('resume_next' in session ? 'FLOW_SESSION_PAUSED_NOTE' : 'FLOW_SESSION_PAUSED') : 'FLOW_SESSION';
   if (!paused && why?.fits) actionTypeId = 'FLOW_SESSION_FITS';
   return {
     id: SESSION_ID, channelId, ongoing: true, autoCancel: false,
@@ -105,17 +123,57 @@ export async function syncSession(today, { ready, channelId }) {
   }
 }
 
+/** Notes on their way from the notification (session and words), so a second tap does not send them twice. */
+const sending = new Set();
+
+/**
+ * Note on the paused session's notification (8a): the words typed there are posted as a note on that
+ * session (`source: 'phone'`) and a quiet notification says "Kept for ‘Write report’."; offline or
+ * refused, it gives the words back so they are not lost. No words (a device that shows no field):
+ * Flow opens on the note field.
+ */
+async function noteFrom(notification, inputValue, { ready, channelId }) {
+  const extra = notification.extra;
+  const text = String(inputValue ?? '').trim();
+  if (!text) {
+    window.dispatchEvent(new CustomEvent('flow:open', { detail: { modal: 'checkpoint' } }));
+    return;
+  }
+  const key = `${extra.sessionId}\n${text}`;
+  if (sending.has(key)) return;
+  sending.add(key);
+  const title = extra.session?.title ?? 'Flow';
+  let body = `Kept for ‘${title}’.`;
+  try {
+    await post('/checkpoints', { session_id: extra.sessionId, text, source: 'phone' });
+    window.dispatchEvent(new Event('flow:refresh'));
+  } catch (e) {
+    body = e instanceof TypeError ? `Flow could not reach your server. Your note was not kept: ${text}` : `Flow did not keep your note (${e.message}): ${text}`;
+  } finally {
+    sending.delete(key);
+  }
+  await ready();
+  await LocalNotifications.schedule({ notifications: [{
+    id: stableId(`session-note-kept:${extra.sessionId}`), channelId, title, body, autoCancel: true, extra: { flow: true, kind: 'note' },
+  }] }).catch(() => {});
+}
+
 const PATHS = { session_done: '/focus/complete', session_pause: '/focus/pause', session_resume: '/focus/resume', session_extend: '/focus/extend', session_fits: '/focus/extend' };
 
 /**
  * A tap on one of the session's buttons: the matching POST /focus/… naming the session (an
  * extension also the until it showed). Done offers undo as "Mark done" does (`offerUndo`). A refused
  * extension rewrites the notification with why and what fits; a session changed elsewhere, or any
- * success, reads the plan again (the page re-posts the notification). Offline says so in it.
+ * success, reads the plan again (the page re-posts the notification). Offline says so in it. Note
+ * (8a) posts the words typed on it (`inputValue`), see noteFrom.
  * → whether the action was the session's
  */
-export async function sessionAction(actionId, notification, { ready, channelId, offerUndo }) {
+export async function sessionAction(actionId, notification, { ready, channelId, offerUndo, inputValue }) {
   const extra = notification.extra ?? {};
+  if (actionId === 'session_note' && extra.kind === 'session' && extra.sessionId) {
+    await noteFrom(notification, inputValue, { ready, channelId });
+    return true;
+  }
   const path = PATHS[actionId];
   if (!path || extra.kind !== 'session' || !extra.sessionId) return false;
   const body = { session_id: extra.sessionId };

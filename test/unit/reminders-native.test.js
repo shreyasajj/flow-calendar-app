@@ -37,7 +37,7 @@ beforeEach(() => {
 function tapAction() {
   listenForReminderActions();
   const handler = LN.addListener.mock.calls.at(-1)[1];
-  return (actionId, notification) => handler({ actionId, notification });
+  return (actionId, notification, inputValue) => handler({ actionId, notification, inputValue });
 }
 
 describe('syncReminders — happy paths', () => {
@@ -383,7 +383,7 @@ describe('Start from a reminder, and the session notification (a server from 6b 
     const fresh = await import('../../src/reminders.js');
     await fresh.syncReminders(data());
     const types = LN.registerActionTypes.mock.calls[0][0].types;
-    expect(types.map((t) => t.id)).toEqual(['FLOW_BLOCK', 'FLOW_BLOCK_START', 'FLOW_UNDO', 'FLOW_SESSION', 'FLOW_SESSION_PAUSED', 'FLOW_SESSION_FITS']);
+    expect(types.map((t) => t.id)).toEqual(['FLOW_BLOCK', 'FLOW_BLOCK_START', 'FLOW_UNDO', 'FLOW_SESSION', 'FLOW_SESSION_PAUSED', 'FLOW_SESSION_PAUSED_NOTE', 'FLOW_SESSION_FITS']);
     expect(types[1].actions.map((a) => a.title)).toEqual(['Start', '✓ Mark done', 'Snooze 10 min']);
   });
 
@@ -405,6 +405,12 @@ describe('Start from a reminder, and the session notification (a server from 6b 
     await tapAction()('session_done', { id: 3, title: 'Deep work · until 16:00', extra: { flow: true, kind: 'session', sessionId: 's1', until: Date.now() + H, session } });
     expect(api.post).toHaveBeenCalledWith('/focus/complete', { session_id: 's1' });
     expect(LN.schedule.mock.calls.at(-1)[0].notifications[0]).toMatchObject({ id: 2, title: 'Marked “Deep work” done after 40 min', actionTypeId: 'FLOW_UNDO' });
+  });
+
+  it('Note on the paused session notification hands on what was typed there (8a)', async () => {
+    api.post.mockResolvedValue({ id: 'c1', journal: null });
+    await tapAction()('session_note', { id: 3, title: 'Deep work · paused since 15:00', extra: { flow: true, kind: 'session', sessionId: 's1', until: Date.now() + H, session } }, 'Halfway through.');
+    expect(api.post).toHaveBeenCalledWith('/checkpoints', { session_id: 's1', text: 'Halfway through.', source: 'phone' });
   });
 });
 
@@ -453,7 +459,7 @@ describe('alarms from what Flow will say (a server from 7a on)', () => {
     await fresh.syncReminders(newer(pending([nudge('n1')])));
     expect(LN.createChannel).toHaveBeenCalledWith(expect.objectContaining({ id: 'flow-urgent', name: 'Fixed dates', importance: 5 }));
     const types = LN.registerActionTypes.mock.calls.at(-1)[0].types.map((t) => t.id);
-    expect(types).toEqual(['FLOW_BLOCK', 'FLOW_BLOCK_START', 'FLOW_UNDO', 'FLOW_SESSION', 'FLOW_SESSION_PAUSED', 'FLOW_SESSION_FITS', 'FLOW_NUDGE_TASK', 'FLOW_NUDGE_ACK', 'FLOW_NUDGE_CALL', 'FLOW_NUDGE_RISK']);
+    expect(types).toEqual(['FLOW_BLOCK', 'FLOW_BLOCK_START', 'FLOW_UNDO', 'FLOW_SESSION', 'FLOW_SESSION_PAUSED', 'FLOW_SESSION_PAUSED_NOTE', 'FLOW_SESSION_FITS', 'FLOW_NUDGE_TASK', 'FLOW_NUDGE_ACK', 'FLOW_NUDGE_CALL', 'FLOW_NUDGE_RISK']);
     await fresh.syncReminders(newer(pending([nudge('n1')])));
     expect(LN.registerActionTypes).toHaveBeenCalledTimes(2); // once each, not on every sync
   });

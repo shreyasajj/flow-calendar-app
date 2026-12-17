@@ -325,13 +325,13 @@ async function answerFromPhone(actionId, notification) {
 
 /** Handles taps on the notification's action buttons. */
 export function listenForReminderActions() {
-  return LocalNotifications.addListener('localNotificationActionPerformed', async ({ actionId, notification }) => {
+  return LocalNotifications.addListener('localNotificationActionPerformed', async ({ actionId, notification, inputValue }) => {
     const extra = notification.extra || {};
     if (extra.kind === 'nudge') {
       if ((extra.verbs ?? []).includes(actionId)) await answerFromPhone(actionId, notification);
       return;
     }
-    if (await sessionAction(actionId, notification, { ready: ensureChannel, channelId: QUIET_CHANNEL, offerUndo })) return;
+    if (await sessionAction(actionId, notification, { ready: ensureChannel, channelId: QUIET_CHANNEL, offerUndo, inputValue })) return;
     if (actionId === 'undo' && extra.journalId) {
       await undoFromNotification(notification);
     } else if (actionId === 'start' && extra.taskId) {
