@@ -214,3 +214,11 @@ export async function openRemembered(page) {
   await expect(page.locator('.remembered')).toBeVisible();
   return page.locator('.inbox-panel');
 }
+
+/** Open the Home tab of Tasks (a server from Phase 10 on, `can.upkeep`), the same way on a desktop and a phone. */
+export async function openHome(page) {
+  await openTasks(page);
+  await page.getByRole('tab', { name: 'Home' }).click();
+  await expect(page.locator('.home')).toBeVisible();
+  return page.locator('.home');
+}
