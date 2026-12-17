@@ -79,7 +79,7 @@ test.describe('The dialog by rule, "that", a question, and Remembered, against a
     const second = await newTask(server, 'Book flights');
     await connectAndSignIn(page, server.url);
     const dialog = await askFlow(page, 'start working on book flights');
-    await expect(dialog.locator('.chat-msg.assistant').first()).toContainText('Which one: ‘Book flights’ or ‘Book flights’?');
+    await expect(dialog.locator('.chat-msg.assistant').first()).toContainText('Which one: ‘Book flights’ (made first) or ‘Book flights’ (made second)?');
     expect((await server.api('/today')).session).toBeNull();
     const options = dialog.locator('.quick-asks').getByRole('button', { name: 'Book flights' });
     await expect(options).toHaveCount(2);

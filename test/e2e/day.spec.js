@@ -170,20 +170,16 @@ test.describe('Day shape against a server from P4 on', () => {
     expect(shape).toContainEqual(expect.objectContaining({ kind: 'travel', event_id: event.id, start_ts: meeting.start - H, end_ts: meeting.start }));
   });
 
-  test('"good morning" through the voice dialog\'s capture path starts the day', async ({ page, request }) => {
+  test('"good morning" through the voice dialog\'s Save for later starts the day', async ({ page, request }) => {
     server = await startServer(request);
     await connectAndSignIn(page, server.url);
-    // The dialog's "Save for later" goes to /api/capture, which runs no commands: it is kept as a thought.
+    // Since the 9a review (Decision 2) "Save for later" asks the rule first: a command is carried out,
+    // and said in the notice where a kept thought is said.
     await openVoice(page);
     await page.getByPlaceholder(/type it here/).fill('good morning');
     await page.getByRole('button', { name: 'Save for later' }).click();
-    await expect(page.locator('.toast')).toContainText('Saved');
-    await expect.poll(async () => (await server.api('/captures?limit=50')).captures.filter((c) => c.text === 'good morning').length).toBe(1);
-    expect((await todayOf(server)).started_at).toBeNull();
-    // The same words through /api/say (Home Assistant, the app's quick capture) start the day.
-    const reply = await server.api('/say', { method: 'POST', data: { text: 'good morning', source: 'home_assistant' } });
-    expect(reply.spoken).toMatch(/^Good morning\. Your day started at /);
-    expect((await todayOf(server)).start_source).toBe('voice');
+    await expect(page.locator('.toast')).toContainText(/Good morning\. Your day started at /);
+    expect((await todayOf(server)).started_at).not.toBeNull();
     await page.reload();
     await expect(page.locator('.app')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Start my day' })).toHaveCount(0);
