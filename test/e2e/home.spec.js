@@ -4,7 +4,8 @@
 // runs the same build against a server from 9a (E2E_OLD_SERVER_DIR): none of it shows and none of
 // the new routes is asked for.
 //
-// The server and the browser run in a zone where it is now between noon and 1 PM.
+// The server and the browser run in a zone where it is now between noon and 1 PM. What day it is
+// and when, the file reads from the server (GET /today), never from this process's clock (review L9).
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { askFlow, connectAndSignIn, openHome, openTasks, openToday, startServer, zoneAtNoon } from './helpers.js';
@@ -13,9 +14,17 @@ const ZONE = zoneAtNoon();
 test.use({ timezoneId: ZONE, locale: 'en-US' });
 const H = 60 * 60 * 1000;
 
-/** Work hours are open now on a weekday, personal hours on a weekend (the defaults). */
-const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(Date.now()));
-const category = () => (weekend() ? 'personal' : 'work');
+/** The zone's offset from UTC in hours (zoneAtNoon names 'UTC' or 'Etc/GMT∓n', whose sign is reversed). */
+const OFFSET = ZONE === 'UTC' ? 0 : -Number(ZONE.slice('Etc/GMT'.length));
+/** The server's now and day (`day`: YYYY-MM-DD, the owner's day). */
+const serverToday = async (server) => {
+  const { now, day } = await server.api('/today');
+  return { now, day };
+};
+/** Work hours are open on a weekday, personal hours on a weekend (the defaults): by the server's day. */
+const categoryOn = (day) => ([0, 6].includes(new Date(`${day}T12:00:00Z`).getUTCDay()) ? 'personal' : 'work');
+/** When the server's day began: the default rollover, 04:00, on that day in the zone. */
+const dayStart = (day) => Date.parse(`${day}T04:00:00Z`) - OFFSET * H;
 
 /** A fresh server in that zone, its day started, with none of the sample tasks or projects a fresh install makes. */
 async function fresh(request, options = {}) {
@@ -25,7 +34,10 @@ async function fresh(request, options = {}) {
   if ((await server.api('/day')).shape.on) await server.api('/day/start', { method: 'POST', data: { source: 'button' } });
   return server;
 }
-const newTask = async (server, title, over = {}) => (await server.api('/tasks', { method: 'POST', data: { title, duration_minutes: 60, category: category(), ...over } })).task;
+const newTask = async (server, title, over = {}) => {
+  const { day } = await serverToday(server);
+  return (await server.api('/tasks', { method: 'POST', data: { title, duration_minutes: 60, category: categoryOn(day), ...over } })).task;
+};
 /** Things kept up at home, added through the route (one act). */
 const keep = (server, items) => server.api('/upkeep', { method: 'POST', data: { items } });
 const itemOf = async (server, name) => (await server.api('/upkeep')).items.find((x) => x.name === name);
@@ -116,8 +128,9 @@ test.describe('At home and a tired day, against a server from Phase 10 on', () =
     await askFlow(page, 'the dishes are done');
     await expect(page.locator('.toast')).toHaveText('Saved on this device. Flow sends it the next time it is open and can reach the server.');
     expect((await itemOf(server, 'Dishes')).last_done_at).toBeNull();
-    // Said two hours ago (still today: it is past noon and the day turns at 04:00).
-    const said = Date.now() - 2 * H;
+    // Said earlier today, by the server's clock: halfway between the start of its day and its now.
+    const { now, day } = await serverToday(server);
+    const said = Math.floor((dayStart(day) + now) / 2);
     await page.evaluate((at) => {
       const queue = JSON.parse(localStorage.getItem('flow_capture_queue'));
       localStorage.setItem('flow_capture_queue', JSON.stringify(queue.map((q) => ({ ...q, queued_at: at }))));
@@ -153,7 +166,7 @@ test.describe('At home and a tired day, against a server from Phase 10 on', () =
     expect((await server.api('/today')).next_action.reason.map((r) => r.term)).not.toContain('easy_now');
     expect(await blocksOf(server)).toEqual(blocks);
     // A report due today: first before and after "I'm tired", where it was.
-    await newTask(server, 'Write the report', { duration_minutes: 60, priority: 'high', deadline_ts: Date.now() + 3 * H, deadline_kind: 'hard' });
+    await newTask(server, 'Write the report', { duration_minutes: 60, priority: 'high', deadline_ts: (await serverToday(server)).now + 3 * H, deadline_kind: 'hard' });
     await page.reload();
     expect((await server.api('/today')).next_action.title).toBe('Write the report');
     await expect(next).toContainText('Write the report');
@@ -170,7 +183,7 @@ test.describe('At home and a tired day, against a server from Phase 10 on', () =
 
   test('no block moved: the calendar before and after every step of home and a tired day is the same', async ({ page, request }) => {
     server = await fresh(request);
-    await newTask(server, 'Write the report', { deadline_ts: Date.now() + 26 * H, deadline_kind: 'hard' });
+    await newTask(server, 'Write the report', { deadline_ts: (await serverToday(server)).now + 26 * H, deadline_kind: 'hard' });
     await newTask(server, 'Sort the archive', { duration_minutes: 120 });
     const blocks = await blocksOf(server);
     expect(blocks.length).toBeGreaterThan(0);
