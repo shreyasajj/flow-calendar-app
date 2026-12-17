@@ -330,6 +330,22 @@ describe('setupNative', () => {
     window.history.replaceState(null, '', '/');
   });
 
+  it('a launch naming week opens the page\'s week link, and reaches the running page as flow:open (Phase 11)', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'week' });
+    await start();
+    // The page opens Today with the last seven days read on a server with can.week, and Flow as it would open on an older one.
+    expect(window.location.search).toBe('?do=week');
+    expect(cap.setPlatform).not.toHaveBeenCalledWith({ launch: 'week' });
+    const onOpen = listener(cap.FlowIntent.addListener, 'open');
+    const seen = [];
+    const record = (e) => seen.push(e.detail);
+    window.addEventListener('flow:open', record);
+    onOpen({ modal: 'week' });
+    window.removeEventListener('flow:open', record);
+    expect(seen).toEqual([{ modal: 'week' }]);
+    window.history.replaceState(null, '', '/');
+  });
+
   it('a shared text still arrives held for the dialog, where Remember this is beside Save for later', async () => {
     cap.FlowIntent.getPending.mockResolvedValue({ modal: 'voice', text: 'remember that the tide is at 6' });
     await start();

@@ -76,6 +76,8 @@ function launchUrlFor({ modal, text }) {
   if (modal === 'today') return '/?view=today';
   // 9a: Remembered with its field focused; the page opens the dialog instead on an older server.
   if (modal === 'remember') return '/?do=remember';
+  // Phase 11: Today with the last seven days read; the page opens Flow as it would on an older server.
+  if (modal === 'week') return '/?do=week';
   return null;
 }
 
