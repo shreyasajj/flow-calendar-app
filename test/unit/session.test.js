@@ -227,7 +227,7 @@ describe('where it was left, and a note from the notification (a server from 8a 
     api.post.mockResolvedValueOnce({ id: 'c2', text: 'Halfway.', journal: { id: 'j9', summary: 'Note kept for ‘Launch’', undoable: true } });
     const seen = refresh();
     expect(await sessionAction('session_note', paused8(), { ...deps(), inputValue: '  Halfway.  ' })).toBe(true);
-    expect(api.post).toHaveBeenCalledWith('/checkpoints', { session_id: 'f1', text: 'Halfway.', source: 'phone' });
+    expect(api.post).toHaveBeenCalledWith('/checkpoints', { id: expect.stringMatching(/^[0-9a-f]{32}$/), session_id: 'f1', text: 'Halfway.', source: 'phone' });
     const n = LN.schedule.mock.calls[0][0].notifications[0];
     expect(n).toMatchObject({ channelId: 'flow-quiet', autoCancel: true, title: 'Write report', body: 'Kept for ‘Write report’.' });
     expect(n.id).not.toBe(SESSION_ID);
@@ -265,15 +265,18 @@ describe('where it was left, and a note from the notification (a server from 8a 
     await sessionAction('session_note', paused8(), { ...deps(), inputValue: words });
     const n = LN.schedule.mock.calls[0][0].notifications[0];
     expect(n.largeBody).toBe(`Flow could not reach your server. Your note was not kept: ${words}`);
-    expect(n.extra).toMatchObject({ flow: true, kind: 'note_unsent', sessionId: 'f1', text: words });
+    // The id it was sent with goes along (review M9): sent again from the field, a lost reply's note is kept once.
+    const sentId = api.post.mock.calls[0][1].id;
+    expect(n.extra).toMatchObject({ flow: true, kind: 'note_unsent', sessionId: 'f1', text: words, noteId: sentId });
     const opened = vi.fn();
     window.addEventListener('flow:open', opened, { once: true });
     expect(await sessionAction('tap', n, deps())).toBe(true);
-    expect(opened.mock.calls[0][0].detail).toEqual({ modal: 'checkpoint', session_id: 'f1', text: words });
+    expect(opened.mock.calls[0][0].detail).toEqual({ modal: 'checkpoint', session_id: 'f1', text: words, note_id: sentId });
     expect(api.post).toHaveBeenCalledTimes(1);
     // A kept note's notification is plain: a tap on it is not the note's.
     api.post.mockResolvedValueOnce({ id: 'c3' });
     await sessionAction('session_note', paused8(), { ...deps(), inputValue: 'Kept.' });
+    expect(api.post.mock.calls[1][1].id).not.toBe(sentId);
     const kept = LN.schedule.mock.calls[1][0].notifications[0];
     expect(kept.extra).toEqual({ flow: true, kind: 'note' });
     expect(await sessionAction('tap', kept, deps())).toBe(false);

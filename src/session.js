@@ -5,6 +5,7 @@
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { post } from '@flow/api.js';
 import { fmtWhen, describeRefusal } from '@flow/utils.js';
+import { newKey } from '@flow/capture.js';
 import { stableId } from './upcoming.js';
 
 /** The session's notification: one fixed id, replaced in place. */
@@ -148,8 +149,10 @@ async function noteFrom(notification, inputValue, { ready, channelId }) {
   const title = extra.session?.title ?? 'Flow';
   let body = `Kept for ‘${title}’.`;
   let kept = true;
+  // A client-made id (review M9): a note whose reply was lost, sent again from the note field, is kept once.
+  const id = newKey();
   try {
-    await post('/checkpoints', { session_id: extra.sessionId, text, source: 'phone' });
+    await post('/checkpoints', { id, session_id: extra.sessionId, text, source: 'phone' });
     window.dispatchEvent(new Event('flow:refresh'));
   } catch (e) {
     kept = false;
@@ -162,7 +165,7 @@ async function noteFrom(notification, inputValue, { ready, channelId }) {
   // in the notification's extra, so a tap opens Flow on the note field with them.
   await LocalNotifications.schedule({ notifications: [{
     id: stableId(`session-note-kept:${extra.sessionId}`), channelId, title, body, autoCancel: true,
-    ...(kept ? { extra: { flow: true, kind: 'note' } } : { largeBody: body, extra: { flow: true, kind: 'note_unsent', sessionId: extra.sessionId, text } }),
+    ...(kept ? { extra: { flow: true, kind: 'note' } } : { largeBody: body, extra: { flow: true, kind: 'note_unsent', sessionId: extra.sessionId, text, noteId: id } }),
   }] }).catch(() => {});
 }
 
@@ -180,7 +183,7 @@ export async function sessionAction(actionId, notification, { ready, channelId, 
   const extra = notification.extra ?? {};
   // A tap on a note that was not kept (review M3): Flow opens on the note field, with the words.
   if (actionId === 'tap' && extra.kind === 'note_unsent') {
-    window.dispatchEvent(new CustomEvent('flow:open', { detail: { modal: 'checkpoint', session_id: extra.sessionId, text: extra.text } }));
+    window.dispatchEvent(new CustomEvent('flow:open', { detail: { modal: 'checkpoint', session_id: extra.sessionId, text: extra.text, note_id: extra.noteId } }));
     return true;
   }
   if (actionId === 'session_note' && extra.kind === 'session' && extra.sessionId) {

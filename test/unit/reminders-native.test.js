@@ -420,7 +420,7 @@ describe('Start from a reminder, and the session notification (a server from 6b 
   it('Note on the paused session notification hands on what was typed there (8a)', async () => {
     api.post.mockResolvedValue({ id: 'c1', journal: null });
     await tapAction()('session_note', { id: 3, title: 'Deep work · paused since 15:00', extra: { flow: true, kind: 'session', sessionId: 's1', until: Date.now() + H, session } }, 'Halfway through.');
-    expect(api.post).toHaveBeenCalledWith('/checkpoints', { session_id: 's1', text: 'Halfway through.', source: 'phone' });
+    expect(api.post).toHaveBeenCalledWith('/checkpoints', { id: expect.stringMatching(/^[0-9a-f]{32}$/), session_id: 's1', text: 'Halfway through.', source: 'phone' });
   });
 });
 
