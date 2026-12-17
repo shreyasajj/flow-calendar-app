@@ -378,6 +378,16 @@ describe('Start from a reminder, and the session notification (a server from 6b 
     expect(posted.find((n) => n.id === 3)).toMatchObject({ channelId: 'flow-quiet', ongoing: true, actionTypeId: 'FLOW_SESSION' });
   });
 
+  it('the session notification follows the titles switch of the settings: off, no "Last time" words', async () => {
+    const noted = { ...session, resume: { checkpoint_id: 'c1', at: Date.now(), text: 'Halfway.', next: null, said: '…' } };
+    const today = { now: Date.now(), can: { ...can, projects: true }, session: noted };
+    await syncReminders({ ...data(), settings: { notify: { homeAssistant: { titles: false } } }, today });
+    expect(LN.schedule.mock.calls.flatMap((c) => c[0].notifications).find((n) => n.id === 3).body).toBe('Focus session');
+    LN.schedule.mockClear();
+    await syncReminders({ ...data(), today });
+    expect(LN.schedule.mock.calls.flatMap((c) => c[0].notifications).find((n) => n.id === 3).body).toBe('Last time: Halfway.');
+  });
+
   it('the buttons of Start and of the session are registered with the others', async () => {
     vi.resetModules(); // a fresh module, so the action types are registered again
     const fresh = await import('../../src/reminders.js');

@@ -55,12 +55,14 @@ export function sessionPayload(today) {
  * extension (`refusal`, the reply of POST /focus/extend) is said in the body, and when a shorter one
  * fits its first button takes that.
  */
-export function sessionNotification(session, { refusal = null, channelId } = {}) {
+export function sessionNotification(session, { refusal = null, channelId, titles = true } = {}) {
   if (!session) return null;
   const at = (ts) => fmtWhen(ts, session.as_of);
   const paused = session.state === 'paused';
   const why = refusal && describeRefusal(refusal, session.as_of);
-  let body = paused ? (session.held && session.until ? `Held until ${at(session.until)}` : 'Its time is free again') : (session.resume_next ? `Last time: ${session.resume_next}` : 'Focus session');
+  // The owner's words of where it was left are shown only while titles are shown on the phone (the
+  // switch of Home Assistant's notifications, `notify.homeAssistant.titles`): a locked screen shows them.
+  let body = paused ? (session.held && session.until ? `Held until ${at(session.until)}` : 'Its time is free again') : (session.resume_next && titles ? `Last time: ${session.resume_next}` : 'Focus session');
   if (why) body = why.fits ? `${why.said} ${why.fits} min would fit.` : why.said;
   // A server with projects (the payload has resume_next) gives the paused notification its Note.
   let actionTypeId = paused ? ('resume_next' in session ? 'FLOW_SESSION_PAUSED_NOTE' : 'FLOW_SESSION_PAUSED') : 'FLOW_SESSION';
@@ -106,13 +108,13 @@ export function dropSession() {
  * until it was refused for. `ready()` makes sure the channel and the action types exist
  * (reminders.js). Errors are swallowed.
  */
-export async function syncSession(today, { ready, channelId }) {
+export async function syncSession(today, { ready, channelId, titles = true }) {
   try {
     const payload = sessionPayload(today);
     // A refusal said on the notification stays said after the reload it causes, for that session and until.
     const refusal = refused && payload && refused.sessionId === payload.id && refused.until === payload.until ? refused.reply : null;
     if (!refusal) refused = null;
-    const notification = sessionNotification(payload, { refusal, channelId });
+    const notification = sessionNotification(payload, { refusal, channelId, titles });
     if (!notification) return await dropSession();
     await ready();
     await LocalNotifications.schedule({ notifications: [notification] });

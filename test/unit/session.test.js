@@ -204,6 +204,15 @@ describe('where it was left, and a note from the notification (a server from 8a 
     expect(sessionNotification(sessionPayload(today({ session: session({ resume }) }))).body).toBe('Focus session');
   });
 
+  it('with titles hidden from the phone (Home Assistant\'s switch), the lock screen shows no "Last time" words', async () => {
+    expect(sessionNotification(sessionPayload(today8()), { titles: false }).body).toBe('Focus session');
+    expect(sessionNotification(sessionPayload(today8()), { titles: true }).body).toBe('Last time: Next time I need to send it to Sam');
+    await syncSession(today8(), { ...deps(), titles: false });
+    expect(LN.schedule.mock.calls[0][0].notifications[0].body).toBe('Focus session');
+    // The paused one keeps its Note.
+    expect(sessionNotification(sessionPayload(today8({}, { state: 'paused', pause_kind: 'pause', paused_at: at(13, 30) })), { titles: false }).actionTypeId).toBe('FLOW_SESSION_PAUSED_NOTE');
+  });
+
   it('the paused notification has Note only against a server with projects', () => {
     expect(paused8().actionTypeId).toBe('FLOW_SESSION_PAUSED_NOTE');
     expect(SESSION_TYPES.find((t) => t.id === 'FLOW_SESSION_PAUSED_NOTE').actions).toEqual([

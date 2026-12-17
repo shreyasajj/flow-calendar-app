@@ -223,7 +223,7 @@ export function syncReminders(data) {
       const { display } = await LocalNotifications.checkPermissions();
       if (display !== 'granted') return report([]);
       await ensureChannel({ nudges });
-      if (focus) await syncSession(data.today, { ready: ensureChannel, channelId: QUIET_CHANNEL });
+      if (focus) await syncSession(data.today, { ready: ensureChannel, channelId: QUIET_CHANNEL, titles: data.settings?.notify?.homeAssistant?.titles !== false });
       const notifications = wanted.filter((n) => !unchanged.has(n.id));
       if (notifications.length) await LocalNotifications.schedule({ notifications });
       await report(wanted);
