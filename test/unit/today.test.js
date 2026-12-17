@@ -31,6 +31,8 @@ describe('glanceOf', () => {
       next: { kind: 'task', line: 'Write report', why: `It should have been started by ${fmtTime(NOW - H)}.` },
       until: { at: NOW + 3 * H, line: 'then leave for “Dentist”', firm: true },
       commitment: { line: `Dentist ${fmtTime(NOW + 4 * H)} · leave by ${fmtTime(NOW + 3 * H)}` },
+      home: null,
+      easy: false,
     });
   });
 
@@ -105,5 +107,34 @@ describe('glanceOf', () => {
     expect(glanceOf(null)).toBeNull();
     expect(glanceOf(undefined)).toBeNull();
     expect(glanceOf({ error: 'not found' })).toBeNull();
+  });
+});
+
+describe('glanceOf: home and a tired day (a server from Phase 10 on)', () => {
+  const upkeep = (over = {}) => ({
+    budget_minutes: 25, done_minutes: 0, session: [{ id: 'u1', name: 'Trash', minutes: 5 }, { id: 'u2', name: 'Dishes', minutes: 5 }], session_minutes: 10,
+    past: [], more_due: 0, done_today: [], ...over,
+  });
+  const free = { kind: 'free', title: null, until: NOW + 3 * H, minutes: null, reason: [{ term: 'time_is_yours', until: NOW + 3 * H }], alternatives: [] };
+  const idle = { kind: 'idle', title: null, until: NOW + H, minutes: null, reason: [{ term: 'work_hours', end_ts: NOW + 3 * H }], alternatives: [] };
+
+  it('the glance carries the home line only in free time', () => {
+    expect(glanceOf(today({ next_action: free, upkeep: upkeep() })).home).toEqual({ line: 'At home: trash, dishes · 10 min' });
+    expect(glanceOf(today({ next_action: idle, upkeep: upkeep() })).home).toEqual({ line: 'At home: trash, dishes · 10 min' });
+    // Something to do now comes first: no home line beside it.
+    expect(glanceOf(today({ upkeep: upkeep() })).home).toBeNull();
+    // Nothing in today's session (done, or nothing due): no line.
+    expect(glanceOf(today({ next_action: free, upkeep: upkeep({ session: [], session_minutes: 0, done_today: [{ id: 'u1', name: 'Trash', minutes: 5 }] }) })).home).toBeNull();
+    expect(glanceOf(today({ next_action: free, upkeep: null })).home).toBeNull();
+  });
+
+  it('tired is passed as a flag', () => {
+    expect(glanceOf(today({ energy: { low: true, since: NOW - H, until: NOW + 14 * H } })).easy).toBe(true);
+    expect(glanceOf(today({ energy: { low: false, since: null, until: null } })).easy).toBe(false);
+  });
+
+  it('an older server: neither', () => {
+    const glance = glanceOf(today({ next_action: free }));
+    expect([glance.home, glance.easy]).toEqual([null, false]);
   });
 });

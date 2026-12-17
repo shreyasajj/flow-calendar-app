@@ -1,6 +1,9 @@
 // What the home-screen widget shows of Today (GET /api/today, a server from P5 on): the same words
 // as the page's Today screen, worked out when the page loads and pushed to the native side.
-import { describeAction, describeReason, describeBoundary, describeCommitment } from '@flow/utils.js';
+import { describeAction, describeReason, describeBoundary, describeCommitment, homeLine } from '@flow/utils.js';
+
+/** The kinds of the next action in which the home line may be shown: nothing else asks for the time. */
+const FREE_KINDS = new Set(['free', 'idle']);
 
 /**
  * The glance of Today for the widget, or null without one (an older server, or nothing loaded):
@@ -14,6 +17,10 @@ import { describeAction, describeReason, describeBoundary, describeCommitment } 
  *   planned block (`next_block`, a newer server); after it the glance is no longer true and must
  *   not be shown. `null` when nothing ends it.
  * - `estimated`: the server says so, or `queued` thoughts wait on this device (the server cannot know them).
+ * - `home` (a server from Phase 10 on): `{ line }`, the Today line of what is due at home ("At home:
+ *   trash, dishes · 10 min"), only while the time is free or nothing is planned (`free`, `idle`) and
+ *   today's session holds something; else `null`. `easy`: the owner said today is a tired day. An
+ *   older server: `home: null`, `easy: false`.
  * See the README, "What the page tells the native side".
  */
 export function glanceOf(today, { queued = 0 } = {}) {
@@ -24,6 +31,7 @@ export function glanceOf(today, { queued = 0 } = {}) {
   const transition = today.next_transition ?? null;
   const ends = [today.next_action.until, transition?.at, today.next_block?.start_ts].filter(Number.isFinite);
   const commitment = describeCommitment(today.next_commitment, now);
+  const home = FREE_KINDS.has(today.next_action.kind) ? homeLine(today.upkeep) : null;
   return {
     as_of: now,
     valid_until: ends.length ? Math.min(...ends) : null,
@@ -35,5 +43,7 @@ export function glanceOf(today, { queued = 0 } = {}) {
       firm: Boolean(transition?.firm),
     },
     commitment: commitment && { line: commitment },
+    home: home && { line: home },
+    easy: today.energy?.low === true,
   };
 }

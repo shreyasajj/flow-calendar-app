@@ -174,6 +174,21 @@ describe('setupNative', () => {
     expect(cap.FlowWidget.update.mock.calls.at(-1)[0].today).toBeNull();
   });
 
+  it('the widget is given both fields of Phase 10: the home line in free time, and a tired day as a flag', async () => {
+    await start();
+    const now = Date.now();
+    const today = {
+      now, day: '2030-01-07', status: 'confirmed', unknowns: [], current: null,
+      next_action: { kind: 'free', title: null, until: now + H, minutes: null, reason: [{ term: 'time_is_yours', until: now + H }], alternatives: [] },
+      freedom: { free: true, context: 'own_time', until: now + H, because: null, caution: [], open_minutes_today: 60, flexible_minutes_today: 0 },
+      next_transition: null, next_commitment: null, obligations: [], overload: null, firm_until: now,
+      upkeep: { budget_minutes: 25, done_minutes: 0, session: [{ id: 'u1', name: 'Kitchen', minutes: 10 }], session_minutes: 10, past: [], more_due: 0, done_today: [] },
+      energy: { low: true, since: now - H, until: now + 10 * H },
+    };
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], today });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].today).toMatchObject({ home: { line: 'At home: kitchen · 10 min' }, easy: true });
+  });
+
   it('an older server tells it the day cannot be started', async () => {
     await start();
     hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], day: null });

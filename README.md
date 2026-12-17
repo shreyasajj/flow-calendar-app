@@ -81,7 +81,8 @@ Native code does not talk to the server yet; the page pushes what the native sid
     "as_of": 1893999600000, "valid_until": 1894003200000, "estimated": false,
     "next": { "kind": "task", "line": "Write report", "why": "It should have been started by 13:00." },
     "until": { "at": 1894010400000, "line": "then leave for “Dentist”", "firm": true },
-    "commitment": { "line": "Dentist 18:00 · leave by 17:15" } } }
+    "commitment": { "line": "Dentist 18:00 · leave by 17:15" },
+    "home": { "line": "At home: trash, dishes · 10 min" }, "easy": false } }
 ```
 
 - `items`: the next 48 hours, at most 20, in start order; `start`/`end` are epoch milliseconds. `kind` is `task`, `event` or (from a P4 server) `break`: a `recovery` row of the plan's `shape`, always titled "Break". Transitions and travel are not listed.
@@ -93,6 +94,7 @@ Native code does not talk to the server yet; the page pushes what the native sid
   - `next`: what to do now: `kind` is the server's `next_action.kind` (`task`, `event`, `prepare`, `rest`, `free`, `idle`), `line` one short line ("Write report", "Take a break until 15:00", "This time is yours until 18:30.", "Working hours until 17:00. Nothing is planned."), `why` its first reason as one sentence, or `null`. `null` as a whole when this build does not know the kind.
   - `until`: the next necessary transition, the thing a countdown counts down to: `at` (epoch ms), `line` what happens then ("then leave for “Dentist”", "then work starts", "then start “Report” to be safe for its date"), `firm` whether it is fixed (an event, a pin, a hard date, fixed hours) rather than a soft date. `{ "at": null, "line": null, "firm": false }` when nothing comes today; `line` is `null` for a kind this build does not know.
   - `commitment`: the next timed event as `{ "line": "Dentist 18:00 · leave by 17:15" }`, or `null`.
+  - `home` (from Phase 10): what is due at home today, as Today's line says it, `{ "line": "At home: trash, dishes · 10 min" }`, only while the next action is `free` or `idle` (nothing else asks for the time) and today's session holds something; else `null`. `easy`: `true` when the owner said today is a tired day (`today.energy.low`). With an older server: `home: null`, `easy: false`. The widget draws neither yet (AJ10, unbuilt): until then it ignores both, which is assumed, not seen on a phone.
   - The signing-out payload has no `today`: absent means "nothing to show".
 
 - `session` (from 6b, only when the server says `can.focus`): the running focus session, or `null` when none runs; on an older server, and in the signing-out payload, the key is absent. The Java side (A7) will draw its countdown and buttons from it; today the page draws the notification below.
