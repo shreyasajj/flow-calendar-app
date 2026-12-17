@@ -77,8 +77,8 @@ test.describe('Taking things back, against a server from 6a on', () => {
     await server.api(`/tasks/${task.id}`, { method: 'PATCH', data: { status: 'done' } });
     await connectAndSignIn(page, server.url);
     await openSettings(page);
-    await page.getByText('Recent changes', { exact: true }).click();
-    const fold = page.locator('details', { has: page.getByText('Recent changes', { exact: true }) });
+    await page.locator('summary', { hasText: /^Recent changes$/ }).click();
+    const fold = page.locator('details', { has: page.locator('summary', { hasText: /^Recent changes$/ }) });
     const done = fold.locator('li', { hasText: '‘Water the plants’ marked done' });
     await expect(done).toBeVisible();
     await expect(fold.locator('li', { hasText: '‘Water the plants’ added' })).toBeVisible();
@@ -130,7 +130,7 @@ test.describe('Taking things back, against a server from 6a on', () => {
     expect(await blocksOf(server)).toEqual(before);
     await connectAndSignIn(page, server.url);
     await openSettings(page);
-    await page.getByText('Recent changes', { exact: true }).click();
+    await page.locator('summary', { hasText: /^Recent changes$/ }).click();
     await expect(page.locator('li.undone', { hasText: 'Planned the rest of today again' })).toContainText('Taken back');
   });
 
