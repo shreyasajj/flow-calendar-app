@@ -13,6 +13,7 @@ const ACTIONS = {
   call: [{ verb: 'start', title: 'Start' }, { verb: 'let_slip', title: 'Let it slip' }],
   risk: [{ verb: 'ack', title: 'OK' }, { verb: 'let_slip', title: 'Let it slip' }],
   leave: [{ verb: 'ack', title: 'OK' }],
+  follow_up: [{ verb: 'arrived', title: "It's here" }, { verb: 'later', title: 'Ask in a week' }],
 };
 const nudge = (id, over = {}) => ({
   id, kind: 'up_next', level: 1, status: 'pending', quiet: false, subject: { type: 'task', id: 't1', title: 'Report' },
@@ -94,6 +95,36 @@ describe('buildNudgeAlarms', () => {
     expect(out.some((a) => a.extra.nudgeId === 'soon')).toBe(false);
   });
 
+  it('a follow-up (8b) becomes one alarm with the two buttons, at the server\'s time, on the reminders channel', () => {
+    const followUp = nudge('f1', {
+      kind: 'follow_up', level: 1, title: 'A follow-up you asked for', body: 'Something you are waiting for: has it come?',
+      detail: '‘Report’ waits on Sam since Tuesday. Has it come?', reason: [{ term: 'waiting', on: 'Sam', since: NOW - 48 * H }],
+      actions: ACTIONS.follow_up, due_at: NOW + 2 * H, expires_at: NOW + 26 * H, alarm: { at: NOW + 3 * H, sound: true },
+    });
+    const out = buildNudgeAlarms(pending([followUp]), PREFS, NOW);
+    expect(out).toEqual([{
+      id: stableId('nudge:f1'), channelId: 'flow-reminders', title: 'A follow-up you asked for', body: '‘Report’ waits on Sam since Tuesday. Has it come?',
+      schedule: { at: new Date(NOW + 3 * H), allowWhileIdle: true }, actionTypeId: 'FLOW_NUDGE_WAIT',
+      extra: { flow: true, kind: 'nudge', nudgeId: 'f1', verbs: ['arrived', 'later'], title: 'A follow-up you asked for' },
+    }]);
+    // Said quietly (over its budget, as the server predicts): the quiet channel, the same buttons.
+    const [quiet] = buildNudgeAlarms(pending([{ ...followUp, alarm: { at: NOW + 3 * H, sound: false } }]), PREFS, NOW);
+    expect([quiet.channelId, quiet.actionTypeId]).toEqual(['flow-quiet', 'FLOW_NUDGE_WAIT']);
+  });
+
+  it('a pending list with no follow-up (an 8a server) is set exactly as before', () => {
+    const list = [
+      nudge('a', { due_at: NOW + H }),
+      nudge('b', { kind: 'at_risk', level: 2, title: 'A fixed date does not fit', actions: ACTIONS.risk, due_at: NOW + 2 * H }),
+      nudge('c', { kind: 'leave', level: 1, subject: { type: 'event', id: 'e1', title: 'Gym' }, title: 'Time to leave', actions: ACTIONS.leave, due_at: NOW + 3 * H, alarm: { at: NOW + 3 * H, sound: false } }),
+    ];
+    expect(buildNudgeAlarms(pending(list), PREFS, NOW).map((a) => [a.extra.nudgeId, a.channelId, a.schedule.at.getTime(), a.actionTypeId, a.title, a.body])).toEqual([
+      ['a', 'flow-reminders', NOW + H, 'FLOW_NUDGE_TASK', 'Up next', '‘Report’ 2 PM to 4 PM. Due Friday 12 PM.'],
+      ['b', 'flow-reminders', NOW + 2 * H, 'FLOW_NUDGE_RISK', 'A fixed date does not fit', '‘Report’ 2 PM to 4 PM. Due Friday 12 PM.'],
+      ['c', 'flow-quiet', NOW + 3 * H, 'FLOW_NUDGE_ACK', 'Time to leave', '‘Report’ 2 PM to 4 PM. Due Friday 12 PM.'],
+    ]);
+  });
+
   it('a set of buttons this app does not know rings without buttons; a level it does not know rings as a reminder', () => {
     const [alarm] = buildNudgeAlarms(pending([nudge('x', { kind: 'later', level: 7, actions: [{ verb: 'later_verb', title: 'Later' }] })]), PREFS, NOW);
     expect(alarm.actionTypeId).toBeUndefined();
@@ -103,13 +134,15 @@ describe('buildNudgeAlarms', () => {
 });
 
 describe('the buttons on the phone', () => {
-  it('four sets, in the server\'s words, each found by its verbs', () => {
+  it('five sets, in the server\'s words, each found by its verbs', () => {
     expect(NUDGE_TYPES.map((t) => [t.id, t.actions.map((a) => `${a.id}:${a.title}`)])).toEqual([
       ['FLOW_NUDGE_TASK', ['start:Start', 'not_now:Not now', 'done:Done']],
       ['FLOW_NUDGE_ACK', ['ack:OK']],
       ['FLOW_NUDGE_CALL', ['start:Start', 'let_slip:Let it slip']],
       ['FLOW_NUDGE_RISK', ['ack:OK', 'let_slip:Let it slip']],
+      ['FLOW_NUDGE_WAIT', ["arrived:It's here", 'later:Ask in a week']],
     ]);
+    expect(actionTypeOf(['arrived', 'later'])).toBe('FLOW_NUDGE_WAIT');
     expect(actionTypeOf(['ack', 'let_slip'])).toBe('FLOW_NUDGE_RISK');
     expect(actionTypeOf([])).toBeUndefined();
   });

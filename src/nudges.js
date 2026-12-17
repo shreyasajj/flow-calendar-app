@@ -25,6 +25,8 @@ export const NUDGE_TYPES = [
   { id: 'FLOW_NUDGE_ACK', actions: [{ id: 'ack', title: 'OK' }] },
   { id: 'FLOW_NUDGE_CALL', actions: [{ id: 'start', title: 'Start' }, { id: 'let_slip', title: 'Let it slip' }] },
   { id: 'FLOW_NUDGE_RISK', actions: [{ id: 'ack', title: 'OK' }, { id: 'let_slip', title: 'Let it slip' }] },
+  // 8b: a follow-up the owner asked for.
+  { id: 'FLOW_NUDGE_WAIT', actions: [{ id: 'arrived', title: "It's here" }, { id: 'later', title: 'Ask in a week' }] },
 ];
 /** The action type of a list of verbs, or undefined. */
 export const actionTypeOf = (verbs) => NUDGE_TYPES.find((t) => t.actions.map((a) => a.id).join() === verbs.join())?.id;

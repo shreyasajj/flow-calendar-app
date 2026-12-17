@@ -469,7 +469,7 @@ describe('alarms from what Flow will say (a server from 7a on)', () => {
     await fresh.syncReminders(newer(pending([nudge('n1')])));
     expect(LN.createChannel).toHaveBeenCalledWith(expect.objectContaining({ id: 'flow-urgent', name: 'Fixed dates', importance: 5 }));
     const types = LN.registerActionTypes.mock.calls.at(-1)[0].types.map((t) => t.id);
-    expect(types).toEqual(['FLOW_BLOCK', 'FLOW_BLOCK_START', 'FLOW_UNDO', 'FLOW_SESSION', 'FLOW_SESSION_PAUSED', 'FLOW_SESSION_PAUSED_NOTE', 'FLOW_SESSION_FITS', 'FLOW_NUDGE_TASK', 'FLOW_NUDGE_ACK', 'FLOW_NUDGE_CALL', 'FLOW_NUDGE_RISK']);
+    expect(types).toEqual(['FLOW_BLOCK', 'FLOW_BLOCK_START', 'FLOW_UNDO', 'FLOW_SESSION', 'FLOW_SESSION_PAUSED', 'FLOW_SESSION_PAUSED_NOTE', 'FLOW_SESSION_FITS', 'FLOW_NUDGE_TASK', 'FLOW_NUDGE_ACK', 'FLOW_NUDGE_CALL', 'FLOW_NUDGE_RISK', 'FLOW_NUDGE_WAIT']);
     await fresh.syncReminders(newer(pending([nudge('n1')])));
     expect(LN.registerActionTypes).toHaveBeenCalledTimes(2); // once each, not on every sync
   });
@@ -485,6 +485,19 @@ describe('alarms from what Flow will say (a server from 7a on)', () => {
     expect(refreshed).toHaveBeenCalled();
     await tapAction()('let_slip', { ...alarm, extra: { ...alarm.extra, verbs: ['start', 'let_slip'] } });
     expect(shown().map((n) => n.id)).toEqual([4, 4]);
+  });
+
+  it('It\'s here on a follow-up (8b) posts the nudge\'s id and the verb, once, and shows what Flow said; Ask in a week the same', async () => {
+    const followUp = { id: 78, title: 'A follow-up you asked for', extra: { flow: true, kind: 'nudge', nudgeId: 'f1', verbs: ['arrived', 'later'], title: 'A follow-up you asked for' } };
+    api.post.mockResolvedValue(reply({ said: 'OK. ‘Report’ no longer waits.', journal: { id: 'j2', summary: '‘Report’ no longer waits', undoable: true } }));
+    await tapAction()('arrived', followUp);
+    expect(api.post.mock.calls).toEqual([['/nudges/answer', { id: 'f1', verb: 'arrived', via: 'phone' }]]);
+    expect(shown()).toEqual([expect.objectContaining({ id: 4, channelId: 'flow-quiet', title: 'A follow-up you asked for', body: 'OK. ‘Report’ no longer waits.' })]);
+    vi.clearAllMocks();
+    api.post.mockResolvedValue(reply({ said: "OK. I'll ask on Wednesday 23 December." }));
+    await tapAction()('later', followUp);
+    expect(api.post.mock.calls).toEqual([['/nudges/answer', { id: 'f1', verb: 'later', via: 'phone' }]]);
+    expect(shown().map((n) => n.body)).toEqual(["OK. I'll ask on Wednesday 23 December."]);
   });
 
   it('Start from a nudge starts the session and the session\'s notification takes over: nothing more is shown', async () => {

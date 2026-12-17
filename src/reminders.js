@@ -300,10 +300,13 @@ async function sayBack(notification, body) {
   }).catch(() => {});
 }
 
+/** The answers whose reply is shown as Flow said it. */
+const SAID_BACK = new Set(['not_now', 'let_slip', 'arrived', 'later']);
+
 /**
  * A button of a nudge's alarm (7a): the answer is posted (POST /nudges/answer, via the phone) and the
  * page reads again. Start hands over to the session's notification; Done offers undo as Mark done
- * does; Not now and Let it slip say what Flow said back. An alarm for a nudge that no longer applies
+ * does; Not now, Let it slip, It's here and Ask in a week (8b) say what Flow said back. An alarm for a nudge that no longer applies
  * (withdrawn since the page last ran, or gone) says so plainly; offline says nothing was changed.
  */
 async function answerFromPhone(actionId, notification) {
@@ -320,7 +323,7 @@ async function answerFromPhone(actionId, notification) {
   }
   if (reply.nudge?.status !== 'answered') await sayBack(notification, reply.said);
   else if (actionId === 'done') await offerUndo(reply.journal).catch(() => {});
-  else if (actionId === 'not_now' || actionId === 'let_slip') await sayBack(notification, reply.said);
+  else if (SAID_BACK.has(actionId)) await sayBack(notification, reply.said);
 }
 
 /** Handles taps on the notification's action buttons. */
