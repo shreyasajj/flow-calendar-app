@@ -59,6 +59,19 @@ export async function openTasks(page) {
   await (isPhone(page) ? page.locator('.bottom-nav').getByText('Tasks') : page.locator('.sidebar').getByText('Tasks')).click();
 }
 
+/** Open Today, from the sidebar on a desktop or the bottom navigation on a phone (a server from P5 on). */
+export async function openToday(page) {
+  await (isPhone(page) ? page.locator('.bottom-nav').getByText('Today') : page.locator('.sidebar').getByText('☀ Today')).click();
+  await expect(page.locator('section.today')).toBeVisible();
+}
+
+/** Open the Projects tab of Tasks (a server from 8a on, `can.projects`), the same way on a desktop and a phone. */
+export async function openProjects(page) {
+  await openTasks(page);
+  await page.getByRole('tab', { name: 'Projects' }).click();
+  await expect(page.locator('.projects-view')).toBeVisible();
+}
+
 /**
  * Open the calendar, from the sidebar on a desktop or the bottom navigation on a phone. A server from
  * P5 on opens on Today; an older one on the calendar.

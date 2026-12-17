@@ -1,7 +1,7 @@
 // A stand-in for the Android shell, for end-to-end tests of what the page hands the native side. It
 // is installed before the page loads: Capacitor then sees an Android bridge and routes each plugin
 // call to this script instead of Java. Local notifications are kept in a list the test reads
-// (`alarms(page)`), and a test can tap a notification's button (`tap(page, actionId, notification)`)
+// (`alarms(page)`), and a test can tap a notification's button (`tap(page, actionId, notification, inputValue)`)
 // as Android would. The widget, the launcher and the updater answer as a phone with nothing to say.
 // It proves what the page asks of the phone; whether Android then rings is the device checklist's.
 
@@ -55,7 +55,7 @@ function shell(plugins) {
   window.__native = {
     log,
     alarms: () => [...pending.values()].map((n) => ({ ...n, at: n.schedule?.at ? new Date(n.schedule.at).getTime() : null })),
-    tap: (actionId, notification) => listeners['LocalNotifications:localNotificationActionPerformed']?.({ actionId, notification }),
+    tap: (actionId, notification, inputValue) => listeners['LocalNotifications:localNotificationActionPerformed']?.({ actionId, notification, ...(inputValue === undefined ? {} : { inputValue }) }),
   };
 }
 
@@ -68,5 +68,8 @@ export async function installNativeShell(page) {
 /** What the page has set on the phone now: [{ id, title, body, channelId, actionTypeId, at, extra, … }]. */
 export const alarms = (page) => page.evaluate(() => window.__native.alarms());
 
-/** Tap a button of a notification, as Android does. Resolves once the page has handled it. */
-export const tap = (page, actionId, notification) => page.evaluate(([a, n]) => window.__native.tap(a, n), [actionId, notification]);
+/**
+ * Tap a button of a notification, as Android does; `inputValue`, the words typed in a button that
+ * takes text (8a's Note). Resolves once the page has handled it.
+ */
+export const tap = (page, actionId, notification, inputValue) => page.evaluate(([a, n, v]) => window.__native.tap(a, n, v ?? undefined), [actionId, notification, inputValue ?? null]);

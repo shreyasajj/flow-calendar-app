@@ -96,7 +96,8 @@ test.describe('Taking things back, against a server from 6a on', () => {
     await connectAndSignIn(page, server.url);
     const today = page.locator('section.today');
     await today.getByRole('button', { name: 'Plan the rest of today again' }).click();
-    await expect(today.locator('.today-reset-said')).toContainText(/^Planned again from .+\. \d+ things? moved/);
+    // From 8a the sentence leaves out the time ("Planned the rest of today again."); before, "Planned again from 2 PM.".
+    await expect(today.locator('.today-reset-said')).toContainText(/^(Planned again from .+|Planned the rest of today again)\. \d+ things? moved/);
     expect(await linesOf(server, 'day.reset')).toHaveLength(1);
     expect(await blocksOf(server)).not.toEqual(before);
     const line = page.locator('.undo-bar');
@@ -111,7 +112,7 @@ test.describe('Taking things back, against a server from 6a on', () => {
     await dayToReset(server);
     await connectAndSignIn(page, server.url);
     await page.goto('/?action=reset-day');
-    await expect(page.locator('.today-reset-said')).toContainText(/^Planned again from /);
+    await expect(page.locator('.today-reset-said')).toContainText(/^(Planned again from |Planned the rest of today again\.)/);
     await expect.poll(() => new URL(page.url()).search).toBe('');
     await page.reload();
     await expect(page.locator('section.today').getByRole('heading', { name: 'Today' })).toBeVisible();
