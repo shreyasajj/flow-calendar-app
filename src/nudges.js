@@ -46,9 +46,11 @@ const ringOf = (n) => {
  * Pure: the alarms for `pending` (GET /nudges/pending), at most sixty, soonest first. None when the
  * server says another channel delivers them (`alarms: false`) or reminders are off; with event
  * reminders off, leaving for an event is left out. Nothing in the next thirty seconds, and nothing
- * that would ring once it no longer applies (`expires_at`).
+ * that would ring once it no longer applies (`expires_at`). With `titles` false (the settings hide titles
+ * from the phone, `notify.homeAssistant.titles`; a locked screen shows an alarm) its text is the server's
+ * `body`, which names nothing (else its title); otherwise `detail`.
  */
-export function buildNudgeAlarms(pending, prefs, now = Date.now(), { soonMs = SOON_MS } = {}) {
+export function buildNudgeAlarms(pending, prefs, now = Date.now(), { soonMs = SOON_MS, titles = true } = {}) {
   if (!pending?.alarms || !Array.isArray(pending.nudges) || !prefs.enabled) return [];
   return pending.nudges
     .filter((n) => prefs.events !== false || !(n.kind === 'leave' && n.subject?.type === 'event'))
@@ -63,7 +65,7 @@ export function buildNudgeAlarms(pending, prefs, now = Date.now(), { soonMs = SO
         id: stableId(`nudge:${n.id}`),
         channelId: sound ? CHANNELS[n.level] ?? CHANNELS[1] : CHANNELS[0],
         title: n.title,
-        body: n.detail,
+        body: titles ? n.detail : n.body ?? n.title,
         schedule: { at: new Date(at), allowWhileIdle: true },
         ...(type ? { actionTypeId: type } : {}),
         extra: { flow: true, kind: 'nudge', nudgeId: n.id, verbs, title: n.title },

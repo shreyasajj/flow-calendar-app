@@ -201,7 +201,9 @@ export function syncReminders(data) {
       const pending = await LocalNotifications.getPending();
       // What should be set, each signed by its time, channel and words. An alarm already set with the
       // same signature is left alone (one about to ring included); only what changed is set anew.
-      const build = (opts) => (!prefs.enabled || keep ? [] : nudges ? buildNudgeAlarms(data.nudges, prefs, Date.now(), opts) : buildReminders(data, prefs, Date.now(), opts));
+      // The switch that hides titles from the phone (Home Assistant's `titles`) holds for its alarms and its session too.
+      const titles = data.settings?.notify?.homeAssistant?.titles !== false;
+      const build = (opts) => (!prefs.enabled || keep ? [] : nudges ? buildNudgeAlarms(data.nudges, prefs, Date.now(), { ...opts, titles }) : buildReminders(data, prefs, Date.now(), opts));
       const wanted = build().map(signed);
       const still = new Set(build({ soonMs: 0 }).map(signed).map((n) => `${n.id}|${n.extra.sig}`));
       const unchanged = new Set(pending.notifications.filter((n) => n.extra?.sig && still.has(`${n.id}|${n.extra.sig}`)).map((n) => n.id));
@@ -223,7 +225,7 @@ export function syncReminders(data) {
       const { display } = await LocalNotifications.checkPermissions();
       if (display !== 'granted') return report([]);
       await ensureChannel({ nudges });
-      if (focus) await syncSession(data.today, { ready: ensureChannel, channelId: QUIET_CHANNEL, titles: data.settings?.notify?.homeAssistant?.titles !== false });
+      if (focus) await syncSession(data.today, { ready: ensureChannel, channelId: QUIET_CHANNEL, titles });
       const notifications = wanted.filter((n) => !unchanged.has(n.id));
       if (notifications.length) await LocalNotifications.schedule({ notifications });
       await report(wanted);

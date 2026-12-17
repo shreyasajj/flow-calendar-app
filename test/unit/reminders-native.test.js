@@ -451,6 +451,14 @@ describe('alarms from what Flow will say (a server from 7a on)', () => {
     expect(shown().some((n) => n.title.startsWith('Up next:'))).toBe(false);
   });
 
+  it('review L1: the titles switch of the settings applies to the nudge alarms: off, the body that names nothing', async () => {
+    await syncReminders({ ...newer(pending([nudge('n1')])), settings: { notify: { homeAssistant: { titles: false } } } });
+    expect(shown().map((n) => n.body)).toEqual(['Something with a date is best started now.']);
+    LN.schedule.mockClear();
+    await syncReminders(newer(pending([nudge('n1')])));
+    expect(shown().map((n) => n.body)).toEqual(['‘Deep work’ is due Friday 12 PM. Starting now leaves room to spare.']);
+  });
+
   it('without it (an older server), the page\'s own calculation, unchanged', async () => {
     await syncReminders({ ...data(), today: { now: Date.now(), can: { ...can, nudges: undefined }, session: null }, nudges: pending([nudge('n1')]) });
     expect(shown().map((n) => n.title)).toEqual(['Up next: Deep work', 'Dentist']);

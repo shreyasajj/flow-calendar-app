@@ -125,6 +125,21 @@ describe('buildNudgeAlarms', () => {
     ]);
   });
 
+  it('review L1: with titles hidden on the phone every alarm says the server\'s body, which names nothing; shown, or not said, its detail', () => {
+    const list = [
+      nudge('a'),
+      nudge('f', { kind: 'follow_up', title: 'A follow-up you asked for', body: 'Something you are waiting for: has it come?', detail: '‘Report’ waits on Sam since Tuesday. Has it come?', actions: ACTIONS.follow_up, due_at: NOW + 2 * H }),
+      nudge('n', { body: undefined, due_at: NOW + 3 * H }),
+    ];
+    expect(buildNudgeAlarms(pending(list), PREFS, NOW, { titles: false }).map((a) => a.body)).toEqual([
+      'Your next block starts at 2 PM.', 'Something you are waiting for: has it come?', 'Up next',
+    ]);
+    expect(buildNudgeAlarms(pending(list), PREFS, NOW, { titles: true }).map((a) => a.body)).toEqual([
+      '‘Report’ 2 PM to 4 PM. Due Friday 12 PM.', '‘Report’ waits on Sam since Tuesday. Has it come?', '‘Report’ 2 PM to 4 PM. Due Friday 12 PM.',
+    ]);
+    expect(buildNudgeAlarms(pending(list), PREFS, NOW).map((a) => a.body)).toEqual(buildNudgeAlarms(pending(list), PREFS, NOW, { titles: true }).map((a) => a.body));
+  });
+
   it('a set of buttons this app does not know rings without buttons; a level it does not know rings as a reminder', () => {
     const [alarm] = buildNudgeAlarms(pending([nudge('x', { kind: 'later', level: 7, actions: [{ verb: 'later_verb', title: 'Later' }] })]), PREFS, NOW);
     expect(alarm.actionTypeId).toBeUndefined();
