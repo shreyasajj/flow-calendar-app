@@ -129,8 +129,9 @@ const sending = new Set();
 /**
  * Note on the paused session's notification (8a): the words typed there are posted as a note on that
  * session (`source: 'phone'`) and a quiet notification says "Kept for ‘Write report’."; offline or
- * refused, it gives the words back so they are not lost. No words (a device that shows no field):
- * Flow opens on the note field.
+ * refused, it says so with the whole words (expanded text), and a tap on it opens Flow on the note
+ * field with them. The words live only in that notification: swiped away, they are gone. No words
+ * (a device that shows no field): Flow opens on the note field.
  */
 async function noteFrom(notification, inputValue, { ready, channelId }) {
   const extra = notification.extra;
@@ -144,17 +145,22 @@ async function noteFrom(notification, inputValue, { ready, channelId }) {
   sending.add(key);
   const title = extra.session?.title ?? 'Flow';
   let body = `Kept for ‘${title}’.`;
+  let kept = true;
   try {
     await post('/checkpoints', { session_id: extra.sessionId, text, source: 'phone' });
     window.dispatchEvent(new Event('flow:refresh'));
   } catch (e) {
+    kept = false;
     body = e instanceof TypeError ? `Flow could not reach your server. Your note was not kept: ${text}` : `Flow did not keep your note (${e.message}): ${text}`;
   } finally {
     sending.delete(key);
   }
   await ready();
+  // Not kept (review M3): the whole words in the expanded text (a body is cut to a line or two), and
+  // in the notification's extra, so a tap opens Flow on the note field with them.
   await LocalNotifications.schedule({ notifications: [{
-    id: stableId(`session-note-kept:${extra.sessionId}`), channelId, title, body, autoCancel: true, extra: { flow: true, kind: 'note' },
+    id: stableId(`session-note-kept:${extra.sessionId}`), channelId, title, body, autoCancel: true,
+    ...(kept ? { extra: { flow: true, kind: 'note' } } : { largeBody: body, extra: { flow: true, kind: 'note_unsent', sessionId: extra.sessionId, text } }),
   }] }).catch(() => {});
 }
 
@@ -170,6 +176,11 @@ const PATHS = { session_done: '/focus/complete', session_pause: '/focus/pause', 
  */
 export async function sessionAction(actionId, notification, { ready, channelId, offerUndo, inputValue }) {
   const extra = notification.extra ?? {};
+  // A tap on a note that was not kept (review M3): Flow opens on the note field, with the words.
+  if (actionId === 'tap' && extra.kind === 'note_unsent') {
+    window.dispatchEvent(new CustomEvent('flow:open', { detail: { modal: 'checkpoint', session_id: extra.sessionId, text: extra.text } }));
+    return true;
+  }
   if (actionId === 'session_note' && extra.kind === 'session' && extra.sessionId) {
     await noteFrom(notification, inputValue, { ready, channelId });
     return true;

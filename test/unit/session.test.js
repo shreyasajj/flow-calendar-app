@@ -249,4 +249,24 @@ describe('where it was left, and a note from the notification (a server from 8a 
     await sessionAction('session_note', paused8(), { ...deps(), inputValue: 'Again.' });
     expect(LN.schedule.mock.calls[1][0].notifications[0].body).toBe('Flow did not keep your note (Invalid text): Again.');
   });
+
+  it('a note not kept: the whole words in the expanded text and in the notification, and a tap opens the note field with them (review M3)', async () => {
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const words = `Got the containers building. ${'Next time I need to check the reverse proxy configuration. '.repeat(3).trim()}`;
+    await sessionAction('session_note', paused8(), { ...deps(), inputValue: words });
+    const n = LN.schedule.mock.calls[0][0].notifications[0];
+    expect(n.largeBody).toBe(`Flow could not reach your server. Your note was not kept: ${words}`);
+    expect(n.extra).toMatchObject({ flow: true, kind: 'note_unsent', sessionId: 'f1', text: words });
+    const opened = vi.fn();
+    window.addEventListener('flow:open', opened, { once: true });
+    expect(await sessionAction('tap', n, deps())).toBe(true);
+    expect(opened.mock.calls[0][0].detail).toEqual({ modal: 'checkpoint', session_id: 'f1', text: words });
+    expect(api.post).toHaveBeenCalledTimes(1);
+    // A kept note's notification is plain: a tap on it is not the note's.
+    api.post.mockResolvedValueOnce({ id: 'c3' });
+    await sessionAction('session_note', paused8(), { ...deps(), inputValue: 'Kept.' });
+    const kept = LN.schedule.mock.calls[1][0].notifications[0];
+    expect(kept.extra).toEqual({ flow: true, kind: 'note' });
+    expect(await sessionAction('tap', kept, deps())).toBe(false);
+  });
 });
