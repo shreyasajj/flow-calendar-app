@@ -11,16 +11,9 @@
 // suite starts, so today's hours are open whatever the hour of the run.
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
-import { connectAndSignIn, openProjects, openTasks, openToday, startServer } from './helpers.js';
+import { connectAndSignIn, openProjects, openTasks, openToday, startServer, zoneAtNoon } from './helpers.js';
 import { installNativeShell, alarms, tap } from './native-shell.js';
 
-/** An Etc/GMT zone in which the hour now is 12 (offsets run from -12 to +14 hours). */
-function zoneAtNoon(now = Date.now()) {
-  let offset = 12 - new Date(now).getUTCHours();
-  if (offset < -12) offset += 24;
-  if (offset > 14) offset -= 24;
-  return offset === 0 ? 'UTC' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
-}
 const ZONE = zoneAtNoon();
 test.use({ timezoneId: ZONE, locale: 'en-US' });
 

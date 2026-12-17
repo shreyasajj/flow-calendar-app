@@ -72,6 +72,26 @@ export async function openProjects(page) {
   await expect(page.locator('.projects-view')).toBeVisible();
 }
 
+/** The row of the task titled exactly `title` in the task list (another row may name it in a hint). */
+export const taskRow = (page, title) => page.locator('.task-row', { has: page.locator('.task-title', { hasText: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }) });
+
+/** The form of the task titled `title`, opened from the task list (its row). */
+export async function openTaskForm(page, title) {
+  await openTasks(page);
+  await taskRow(page, title).click();
+  const form = page.locator('.modal', { has: page.getByRole('heading', { name: 'Edit task' }) });
+  await expect(form).toBeVisible();
+  return form;
+}
+
+/** An Etc/GMT zone in which the hour now is 12 (offsets run from -12 to +14 hours). */
+export function zoneAtNoon(now = Date.now()) {
+  let offset = 12 - new Date(now).getUTCHours();
+  if (offset < -12) offset += 24;
+  if (offset > 14) offset -= 24;
+  return offset === 0 ? 'UTC' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
+}
+
 /**
  * Open the calendar, from the sidebar on a desktop or the bottom navigation on a phone. A server from
  * P5 on opens on Today; an older one on the calendar.
