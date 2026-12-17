@@ -136,7 +136,7 @@ test.describe('Projects and notes, against a server from 8a on', () => {
     await box.getByText('More').click();
     await box.getByRole('button', { name: 'Stop for now' }).click();
     await expect(today.locator('.session')).toHaveCount(0);
-    const field = today.getByLabel('Where did you leave it? (optional)');
+    const field = today.getByLabel('Where did you leave “Paint the shed”? (optional)');
     await field.fill(words);
     await today.getByRole('button', { name: 'Keep' }).click();
     await expect(field).toHaveCount(0);
@@ -262,7 +262,7 @@ test.describe('Against a server from 7b', () => {
     await box.getByRole('button', { name: 'Stop for now' }).click();
     await expect(todayView.locator('.session')).toHaveCount(0);
     expect((await server.api('/today')).session).toBeNull();
-    await expect(page.getByText('Where did you leave it?')).toHaveCount(0);
+    await expect(page.getByText(/^Where did you leave/)).toHaveCount(0);
     expect((await server.fetch(`/checkpoints?task_id=${task.id}`)).status()).toBe(404);
   });
 });
