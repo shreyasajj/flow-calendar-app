@@ -15,7 +15,9 @@ export const E2E = { serverUrl: `http://127.0.0.1:${SERVER_PORT}`, password: 'e2
 export default defineConfig({
   testDir: 'test/e2e',
   fullyParallel: false,
+  // One server and one database for every test: more than one worker is refused (global-setup.js).
   workers: 1,
+  globalSetup: path.join(here, 'test/e2e/global-setup.js'),
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI
     ? [
