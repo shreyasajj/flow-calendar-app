@@ -154,8 +154,7 @@ test.describe('At home and a tired day, against a server from Phase 10 on', () =
     expect(usual.reason.map((r) => r.term)).not.toContain('easy_now');
     let blocks = await blocksOf(server);
     // Tired, with only undated work: the easy task first, said why; the plan one tap below.
-    await today.getByText('Could I take time off?').click();
-    await today.getByRole('button', { name: 'I\'m tired today' }).click();
+    await today.locator('.today-next').getByRole('button', { name: 'Something easier' }).click();
     await expect(today.getByText('Taking it easy today')).toBeVisible();
     await expect(next).toContainText('Pay the invoice');
     await expect(today.locator('.today-why').first()).toContainText('It is easy, for a tired day');
@@ -203,9 +202,8 @@ test.describe('At home and a tired day, against a server from Phase 10 on', () =
     await expect(page.locator('.undo-bar')).toHaveText('Taken back');
     await same('done undone');
     await openToday(page);
-    await page.locator('section.today').getByText('Could I take time off?').click();
     const today = page.locator('section.today');
-    await today.getByRole('button', { name: 'I\'m tired today' }).click();
+    await today.getByRole('button', { name: 'Something easier' }).click();
     await expect(today.getByText('Taking it easy today')).toBeVisible();
     await same('tired');
     await today.getByRole('button', { name: 'Back to normal' }).click();
@@ -227,7 +225,7 @@ test.describe('Against a server from 9a', () => {
     server = null;
   });
 
-  test('no Home tab, no line at home, no tired button, and no request to /api/upkeep or /api/day/energy', async ({ page, request }) => {
+  test('no Home tab, no line at home, no Something easier, and no request to /api/upkeep or /api/day/energy', async ({ page, request }) => {
     server = await fresh(request, { serverDir: path.resolve(oldDir) });
     const today = await server.api('/today');
     test.skip(today.can?.memory !== true || today.can?.upkeep !== undefined, 'E2E_OLD_SERVER_DIR is not a server from 9a');
@@ -241,7 +239,7 @@ test.describe('Against a server from 9a', () => {
     await expect(section.getByText('Taking it easy today')).toHaveCount(0);
     await section.getByText('Could I take time off?').click();
     await expect(section.getByRole('button', { name: 'The next hour' })).toBeVisible();
-    await expect(section.getByRole('button', { name: 'I\'m tired today' })).toHaveCount(0);
+    await expect(section.getByRole('button', { name: 'Something easier' })).toHaveCount(0);
     await openTasks(page);
     await expect(page.getByRole('tab', { name: 'Projects' })).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Home' })).toHaveCount(0);
