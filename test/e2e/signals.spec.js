@@ -74,7 +74,14 @@ test.describe('A day started by two signals (a server from 12b on)', () => {
   });
 
   test('bed and computer within minutes: the day is started with nothing tapped; Today says so, once, with Undo; nothing sounded', async ({ page, request }) => {
-    server = await fresh(request);
+    // A pass every 300 ms, and something for it to say: a task with a fixed date, planned from 10:30, and
+    // an event at 11:30 (nothing of either is due at 7:30, whoever starts the day).
+    server = await fresh(request, { env: { TICK_MS: '300' } });
+    await server.api('/tasks', { method: 'POST', data: { title: 'Quarterly numbers', duration_minutes: 60, category: 'work', deadline_ts: AT + 48 * H, deadline_kind: 'hard', earliest_start_ts: AT + 3 * H } });
+    await server.api('/events', { method: 'POST', data: { title: 'Planning review', start_ts: AT + 4 * H, end_ts: AT + 5 * H } });
+    const passAt = () => server.write((db) => db.prepare("SELECT value FROM kv WHERE key = 'nudges_at'").get()?.value ?? null);
+    const waiting = () => server.write((db) => db.prepare("SELECT COUNT(*) AS n FROM nudges WHERE status = 'pending'").get().n);
+    await expect.poll(waiting, { timeout: 15000 }).toBeGreaterThan(0);
     const token = await sensorToken(server);
     await night(request, server, token, AT);
     const before = sounded(server);
@@ -82,6 +89,10 @@ test.describe('A day started by two signals (a server from 12b on)', () => {
     expect(await postSignals(request, server, token, [['computer.active', 'on', AT]])).toEqual({ ok: true, accepted: 1, ignored: 0 });
     const today = await todayOf(server);
     expect([today.started_at, today.start_source, typeof today.start_undo]).toEqual([AT, 'signals', 'string']);
+    // A pass after the start has run, and still has something to say; nothing sounded.
+    const started = passAt();
+    await expect.poll(passAt, { timeout: 15000 }).not.toBe(started);
+    expect(waiting()).toBeGreaterThan(0);
     await openAt(page, server);
     await expect(line(page)).toHaveCount(1);
     await expect(line(page)).toContainText(/^Day started at 7:30\sAM, from two signals · Undo$/);
