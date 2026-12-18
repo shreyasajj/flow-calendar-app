@@ -85,7 +85,10 @@ test.describe('A day started by two signals (a server from 12b on)', () => {
     await openAt(page, server);
     await expect(line(page)).toHaveCount(1);
     await expect(line(page)).toContainText(/^Day started at 7:30\sAM, from two signals · Undo$/);
-    await expect(line(page)).toHaveAttribute('role', 'status');
+    // The sentence alone is the live region; Undo is beside it, outside it.
+    await expect(line(page).getByRole('status')).toHaveText(/^Day started at 7:30\sAM, from two signals$/);
+    await expect(line(page)).not.toHaveAttribute('role', /.+/);
+    await expect(line(page).getByRole('status').getByRole('button')).toHaveCount(0);
     await expect(line(page).getByRole('button', { name: 'Undo' })).toBeVisible();
     await expect(startButton(page)).toHaveCount(0);
     expect(sounded(server)).toBe(before);
