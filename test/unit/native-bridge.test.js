@@ -75,6 +75,16 @@ describe('setupNative', () => {
     expect(cap.App.addListener).not.toHaveBeenCalled();
   });
 
+  it('in the shell the page is told it can navigate (12a: Navigate on Today hands a place to the maps app)', async () => {
+    await start();
+    expect(hooks().navigate).toBe(true);
+  });
+
+  it('in a desktop browser it is not: the app sets nothing, and the shared page decides from its browser', async () => {
+    await start({ native: false });
+    expect(cap.setPlatform.mock.calls.some(([patch]) => 'navigate' in patch)).toBe(false);
+  });
+
   it('Authelia sign-in opens the connected server in the browser', async () => {
     localStorage.setItem('flow_server_url', 'https://flow.example.com');
     cap.oidc.startAppLogin.mockImplementation((server, open) => open(`${server}/login`));

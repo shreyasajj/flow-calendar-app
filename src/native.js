@@ -166,6 +166,9 @@ export async function setupNative() {
       updateWidget(data);
     },
     oidcLogin: () => startAppLogin(getServerUrl(), openExternal),
+    // 12a: Navigate on Today is a geo: link the phone hands to its maps app. Whether this WebView passes
+    // it on was not seen on a device (no JDK here): the device checklist's first item; AJ12 if it does not.
+    navigate: true,
   });
 
   // Back from Authelia in the browser (com.flowcalendar.app://auth?code=…).
