@@ -107,9 +107,12 @@ test.describe('A day started by two signals (a server from 12b on)', () => {
     await expect(line(page)).toHaveCount(0);
     const undone = await todayOf(server);
     expect([undone.started_at, undone.start_source, 'start_undo' in undone]).toEqual([null, null, false]);
-    // The same two again, sent once more as they were and as a refresh a minute later: nothing starts.
-    await postSignals(request, server, token, up);
-    await postSignals(request, server, token, up.map(([k, v]) => [k, v, AT]));
+    // The same two devices again, each a real change (back to bed and the computer off, then up, newer
+    // than anything stored): the day is not started a second time.
+    expect(await postSignals(request, server, token, [['bed.occupied', 'on', AT - 50 * 1000], ['computer.active', 'off', AT - 50 * 1000]])).toEqual({ ok: true, accepted: 2, ignored: 0 });
+    expect(await postSignals(request, server, token, [['bed.occupied', 'off', AT - 40 * 1000], ['computer.active', 'on', AT - 40 * 1000]])).toEqual({ ok: true, accepted: 2, ignored: 0 });
+    const readings = (await server.api('/signals')).readings.filter((r) => ['bed.occupied', 'computer.active'].includes(r.key));
+    expect(readings.map((r) => [r.key, r.value, r.since, r.fresh])).toEqual([['bed.occupied', 'off', AT - 40 * 1000, true], ['computer.active', 'on', AT - 40 * 1000, true]]);
     expect((await todayOf(server)).started_at).toBeNull();
     await page.reload();
     await expect(page.locator('section.today')).toBeVisible();
