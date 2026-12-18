@@ -12,7 +12,7 @@
 // what the tick says, whatever the hour of the run.
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
-import { connectAndSignIn, openSettings, startServer } from './helpers.js';
+import { connectAndSignIn, openSettings, pinPage, startServer } from './helpers.js';
 import { installNativeShell, alarms, tap } from './native-shell.js';
 
 function zoneAtNoon(now = Date.now()) {
@@ -269,6 +269,71 @@ test.describe('What Flow says, against a server from 7a', () => {
       await page.reload();
       await expect.poll(async () => (await alarms(page)).filter((a) => a.extra?.kind === 'nudge').map((a) => a.extra.nudgeId)).toEqual(['p2']);
     });
+  });
+});
+
+// Phase 13 (server L3): a last call for the planner's own moment, made by the server's own pass. The
+// server and the page are pinned to Monday 7 January 2030, 9:15:30 AM UTC, its hours open all day; an
+// hour due 11:30 AM and an hour due 12:30 PM, made through the routes. The plan puts the first at
+// 9:30 AM and the second after it: alone the first could start at 10:30 AM (the quick latest start),
+// but with the second kept where it is it fits only from 9:30 AM. Its planned start is within 45
+// minutes, so the server asks the planner and says the last call at once, at level 3.
+test.describe('A last call for the planner\'s moment (server from Phase 13)', () => {
+  test.use({ timezoneId: 'UTC' });
+  const AT = Date.UTC(2030, 0, 7, 9, 15, 30);
+  const WEEK = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  const open = Object.fromEntries(WEEK.map((d) => [d, { enabled: true, start: '00:00', end: '24:00' }]));
+  let server;
+  test.afterEach(async () => {
+    await server?.stop();
+    server = null;
+  });
+  /** A pinned server with the two dates. → the first task */
+  async function twoDates(request, options = {}) {
+    server = await startServer(request, { now: AT, env: { TICK_MS: '300' }, ...options });
+    for (const t of await server.api('/tasks')) await server.api(`/tasks/${t.id}`, { method: 'DELETE' });
+    await server.api('/settings', { method: 'PUT', data: { workHours: open, personalHours: open } });
+    const make = async (title, due) => (await server.api('/tasks', { method: 'POST', data: { title, duration_minutes: 60, category: 'work', deadline_ts: due, deadline_kind: 'hard' } })).task;
+    const first = await make('Report', Date.UTC(2030, 0, 7, 11, 30));
+    await make('Slides', Date.UTC(2030, 0, 7, 12, 30));
+    return first;
+  }
+  const callsOf = (id) => server.write((db) => db.prepare("SELECT * FROM nudges WHERE kind = 'last_call' AND subject_id = ?").all(id));
+
+  test('a fixed date with no room left rings its last call for the planner\'s moment: the bell list shows it with Start, and Start begins a session and the row goes', async ({ page, request }) => {
+    const first = await twoDates(request);
+    await expect.poll(() => callsOf(first.id).filter((n) => n.status === 'sent').length, { timeout: 20000 }).toBe(1);
+    const [call] = callsOf(first.id);
+    expect([call.level, call.estimated, call.expires_at]).toEqual([3, 0, Date.UTC(2030, 0, 7, 9, 30)]);
+    await pinPage(page, AT);
+    await connectAndSignIn(page, server.url);
+    await openAlerts(page);
+    const panel = page.locator('.notif-panel');
+    const said = panel.locator('.nudge-row', { hasText: 'Report' });
+    await expect(said).toHaveCount(1);
+    await expect(said.getByRole('button').first()).toHaveText('Start');
+    await said.getByRole('button', { name: 'Start' }).click();
+    await expect.poll(async () => (await server.api('/today')).session?.task_id ?? null).toBe(first.id);
+    await expect(panel.locator('.nudge-row', { hasText: 'Report' }).getByRole('button')).toHaveCount(0);
+    expect(callsOf(first.id).map((n) => n.answer)).toEqual(['start']);
+  });
+
+  test('the same against the older server: no such call before the quick latest start is near, and the page asks for nothing it lacks', async ({ page, request }) => {
+    const oldDir = process.env.E2E_OLD_SERVER_DIR;
+    test.skip(!oldDir, 'E2E_OLD_SERVER_DIR is not set: no older server to run against');
+    const failed = [];
+    page.on('response', (r) => { if (r.url().includes('/api/') && r.status() === 404) failed.push(r.url()); });
+    const first = await twoDates(request, { serverDir: path.resolve(oldDir) });
+    const today = await server.api('/today');
+    test.skip(today.can?.nudges !== true, 'E2E_OLD_SERVER_DIR is not a server that says nudges');
+    // Several of its passes (a tick every 300 ms); its own last call waits for the quick latest start.
+    await page.waitForTimeout(3000);
+    expect(callsOf(first.id).filter((n) => n.status === 'sent')).toEqual([]);
+    await pinPage(page, AT);
+    await connectAndSignIn(page, server.url);
+    await expect(page.locator('section.today')).toContainText('Report');
+    await expect(line(page).filter({ hasText: 'Report' })).toHaveCount(0);
+    expect(failed).toEqual([]);
   });
 });
 
