@@ -130,14 +130,19 @@ function takePort() {
  * saved), so this version's migration treats it as an existing one: day shape off, the offer made.
  * `tz`: the zone the server runs and plans in (default UTC); the browser's `timezoneId` should match.
  * `env`: more of the server's environment (e.g. TICK_MS, how often its clock passes).
- * Returns { url, api(path, { method, data }) → JSON of a success, fetch(path, …) → the response,
- * write(fn) → fn(db) on the server's own database, opened beside it and closed after, stop() };
- * call stop() when done.
+ * `now`: the instant (ms) the server's clock starts at, running on from there at the real pace: the
+ * server is started with its own test preload (server/test/support/pinned-clock.mjs, FLOW_TEST_NOW),
+ * so what it plans and says does not depend on when the suite runs. Pin the page with pinPage.
+ * `dataDir`: start on this directory (one a server was stopped on with stop({ keep: true })), not a
+ * fresh one; an `upgraded` database is only made in a fresh one.
+ * Returns { url, dataDir, api(path, { method, data }) → JSON of a success, fetch(path, …) → the
+ * response, write(fn) → fn(db) on the server's own database, opened beside it and closed after,
+ * stop({ keep }) }; call stop() when done (with `keep`, the directory is left for the next start).
  */
-export async function startServer(request, { serverDir = E2E.serverDir, upgraded = false, tz = 'UTC', env = {} } = {}) {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-e2e-own-'));
+export async function startServer(request, { serverDir = E2E.serverDir, upgraded = false, tz = 'UTC', env = {}, now, dataDir: kept } = {}) {
+  const dataDir = kept ?? fs.mkdtempSync(path.join(os.tmpdir(), 'flow-e2e-own-'));
   const { default: Database } = await import(pathToFileURL(createRequire(path.join(serverDir, 'server/package.json')).resolve('better-sqlite3')).href);
-  if (upgraded) {
+  if (upgraded && !kept) {
     const { migrate } = await import(pathToFileURL(path.join(serverDir, 'server/src/migrate.js')).href);
     const { MIGRATIONS } = await import(pathToFileURL(path.join(serverDir, 'server/src/migrations/index.js')).href);
     const db = new Database(path.join(dataDir, 'flow.db'));
@@ -148,18 +153,20 @@ export async function startServer(request, { serverDir = E2E.serverDir, upgraded
   }
   const port = takePort();
   const url = `http://127.0.0.1:${port}`;
-  const child = spawn(process.execPath, [path.join(serverDir, 'server/src/index.js')], {
+  // A pinned clock: the server's own preload, given before the entry point (no change to its src).
+  const pinned = now === undefined ? [] : [`--import=${pathToFileURL(path.join(serverDir, 'server/test/support/pinned-clock.mjs')).href}`];
+  const child = spawn(process.execPath, [...pinned, path.join(serverDir, 'server/src/index.js')], {
     env: {
       ...process.env, DATA_DIR: dataDir, HOST: '127.0.0.1', PORT: String(port), APP_PASSWORD: E2E.password,
-      CORS_ORIGINS: E2E.appOrigin, TZ: tz, RATE_LIMIT_PER_MINUTE: '10000', ...env,
+      CORS_ORIGINS: E2E.appOrigin, TZ: tz, RATE_LIMIT_PER_MINUTE: '10000', ...(now === undefined ? {} : { FLOW_TEST_NOW: String(now) }), ...env,
     },
     stdio: 'ignore',
   });
   const exited = new Promise((resolve) => child.on('exit', resolve));
-  const stop = async () => {
+  const stop = async ({ keep = false } = {}) => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
     await exited;
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    if (!keep) fs.rmSync(dataDir, { recursive: true, force: true });
   };
   try {
     await expect.poll(async () => (await request.get(`${url}/api/health`).catch(() => null))?.ok() ?? false, { timeout: 15000 }).toBe(true);
@@ -187,7 +194,15 @@ export async function startServer(request, { serverDir = E2E.serverDir, upgraded
       db.close();
     }
   };
-  return { url, api: call, fetch: fetchApi, write, stop };
+  return { url, dataDir, api: call, fetch: fetchApi, write, stop };
+}
+
+/**
+ * The page's clock at `now` (ms), running on from there, installed before the first navigation: a
+ * page pinned to the instant its server was started at (startServer's `now`) shows the same day.
+ */
+export async function pinPage(page, now) {
+  await page.clock.install({ time: now });
 }
 
 /** Open the dialog (the sidebar's Voice add on a desktop, the microphone on a phone), unless it is open. */

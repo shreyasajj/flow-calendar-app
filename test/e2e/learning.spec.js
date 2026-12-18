@@ -3,28 +3,30 @@
 // listening. Five finished tasks of one project that each took 1.6 times their estimate are written
 // into the database as a focus session of this version leaves them (the estimate the task had when
 // work began, nothing done before it), finished before the start of the server's day. The day's
-// working-out runs at the first tick of an owner's day; rather than wait for a morning, a test forgets
-// that today was worked out (kv learning_day) and the next tick (every second here, TICK_MS) works it
-// out again from the same tasks, finished before today, as the next morning's first tick would. Every
-// step is checked to move no planned block. The last case runs the same build against a server from
-// Phase 10 (E2E_OLD_SERVER_DIR): none of it shows and none of the new routes is asked for.
+// working-out runs at the first tick of an owner's day: a test reaches the next morning by stopping
+// its server and starting it again on the same data directory at a pinned instant just after the
+// next rollover, as the next morning's first tick would. Every step is checked to move no planned
+// block. The last case runs the same build against a server from Phase 10 (E2E_OLD_SERVER_DIR):
+// none of it shows and none of the new routes is asked for.
 //
-// The server and the browser run in a zone where it is now between noon and 1 PM. What day it is and
-// when, the file reads from the server (GET /today), never from this process's clock. The harness
-// cannot start a server at a pinned instant, so the dated task is made to hold whatever the day and
-// the hour (review M5): with the server's clock moved, by hand, to a Friday at 4:30 PM and to a
-// Saturday, every case here passed; at the Friday the case as it was failed.
+// Every server starts at a pinned instant (helpers.js startServer `now`: the server's own test
+// preload) and the page is pinned to the server's now before it opens (pinPage): the evening is
+// Monday 7 January 2030 at 11 PM UTC, when nothing can be planned until the morning, so the restart
+// at 4:05 AM moves no block by itself. Nothing here reads this process's clock.
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
-import { askFlow, connectAndSignIn, openSettings, openToday, startServer, zoneAtNoon } from './helpers.js';
+import { askFlow, connectAndSignIn, openSettings, openToday, pinPage, startServer, openCalendar } from './helpers.js';
 
-const ZONE = zoneAtNoon();
+const ZONE = 'UTC';
 test.use({ timezoneId: ZONE, locale: 'en-US' });
 const H = 60 * 60 * 1000;
 const MIN = 60 * 1000;
-
-/** The zone's offset from UTC in hours (zoneAtNoon names 'UTC' or 'Etc/GMT∓n', whose sign is reversed). */
-const OFFSET = ZONE === 'UTC' ? 0 : -Number(ZONE.slice('Etc/GMT'.length));
+/** The evening every server here starts at: Monday 7 January 2030, 11 PM. */
+const EVENING = Date.UTC(2030, 0, 7, 23);
+/** The next morning just after the rollover (4 AM by default): Tuesday's first tick works the day out. */
+const MORNING = Date.UTC(2030, 0, 8, 4, 5);
+/** A pinned Tuesday 9 AM, for the first case. */
+const TUESDAY_9 = Date.UTC(2030, 0, 8, 9);
 /** The server's now and day (`day`: YYYY-MM-DD, the owner's day). */
 const serverToday = async (server) => {
   const { now, day } = await server.api('/today');
@@ -33,16 +35,16 @@ const serverToday = async (server) => {
 /** Work hours are open on a weekday, personal hours on a weekend (the defaults): by the server's day. */
 const categoryOn = (day) => ([0, 6].includes(new Date(`${day}T12:00:00Z`).getUTCDay()) ? 'personal' : 'work');
 /** When the server's day began: the default rollover, 04:00, on that day in the zone. */
-const dayStart = (day) => Date.parse(`${day}T04:00:00Z`) - OFFSET * H;
+const dayStart = (day) => Date.parse(`${day}T04:00:00Z`);
 /** "Monday 14 December", as the server and the page say a day, on the zone's clock. */
 const dayWords = (ts) => {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: ZONE }).formatToParts(ts).map((p) => [p.type, p.value]));
   return `${parts.weekday} ${parts.day} ${parts.month}`;
 };
 
-/** A fresh server in that zone ticking every second, its day started, with none of the sample tasks or projects a fresh install makes. */
+/** A fresh server in that zone at the pinned evening, its day started, with none of the sample tasks or projects a fresh install makes. */
 async function fresh(request, options = {}) {
-  const server = await startServer(request, { tz: ZONE, env: { TICK_MS: '1000' }, ...options });
+  const server = await startServer(request, { tz: ZONE, now: EVENING, ...options });
   for (const t of await server.api('/tasks')) await server.api(`/tasks/${t.id}`, { method: 'DELETE' });
   for (const p of await server.api('/projects')) await server.api(`/projects/${p.id}`, { method: 'DELETE' });
   if ((await server.api('/day')).shape.on) await server.api('/day/start', { method: 'POST', data: { source: 'button' } });
@@ -77,10 +79,21 @@ async function overran(server, project, count = 5) {
   });
 }
 
-/** The next morning's working-out, without waiting for a morning: today's is forgotten and the next tick does it again. */
-async function workOut(server) {
-  server.write((db) => db.prepare("DELETE FROM kv WHERE key = 'learning_day'").run());
-  await expect.poll(async () => (await server.api('/learning')).values.map((v) => [v.name, v.percent]), { timeout: 15000 }).toEqual([['Shed repairs', 50]]);
+/**
+ * The next morning's working-out: the server stopped and started again on its data directory just
+ * after the next rollover, where its first tick works the day out. → the server started again
+ */
+async function workOut(request, server) {
+  await server.stop({ keep: true });
+  const morning = await startServer(request, { tz: ZONE, now: MORNING, dataDir: server.dataDir });
+  await expect.poll(async () => (await morning.api('/learning')).values.map((v) => [v.name, v.percent]), { timeout: 15000 }).toEqual([['Shed repairs', 50]]);
+  return morning;
+}
+
+/** The page pinned to the server's now, then connected and signed in. */
+async function openAt(page, server) {
+  await pinPage(page, (await server.api('/today')).now);
+  await connectAndSignIn(page, server.url);
 }
 
 /**
@@ -134,20 +147,39 @@ test.describe('What is learned and the last seven days, against a server from Ph
     server = null;
   });
 
+  test('a server started at a pinned Tuesday 9 AM says that day and hour, and the page agrees', async ({ page, request }) => {
+    server = await startServer(request, { tz: ZONE, now: TUESDAY_9 });
+    const { now, day } = await server.api('/today');
+    expect(day).toBe('2030-01-08');
+    // Its clock runs on from the pin at the real pace: well inside the hour.
+    expect(now).toBeGreaterThanOrEqual(TUESDAY_9);
+    expect(now).toBeLessThan(TUESDAY_9 + 10 * MIN);
+    expect(new Date(now).getUTCHours()).toBe(9);
+    await openAt(page, server);
+    const seen = await page.evaluate(() => Date.now());
+    expect(seen).toBeGreaterThanOrEqual(TUESDAY_9);
+    expect(seen).toBeLessThan(TUESDAY_9 + 10 * MIN);
+    await openCalendar(page);
+    await expect(page.locator('.cal-header h1')).toContainText('January 2030');
+    const today = page.locator('.cal-day-header.today');
+    await expect(today.locator('.dow')).toHaveText('Tue');
+    await expect(today.locator('.dom')).toHaveText('8');
+  });
+
   test('five tasks of one project finished over their estimates: the next morning a dated task of it says an earlier start, with why; no block moved (S-08)', async ({ page, request }) => {
     server = await fresh(request);
     const { task } = await learnedProject(server);
     const before = await rowOf(server, task.id);
     expect([before.margin_percent, before.margin_learned]).toEqual([25, undefined]);
     const blocks = await blocksOf(server);
-    await workOut(server);
+    server = await workOut(request, server);
     const after = await rowOf(server, task.id);
     expect(after.margin_percent).toBe(50);
     expect(after.recommended_start).toBeLessThan(before.recommended_start);
     expect(after.latest_start).toBe(before.latest_start);
     expect(after.margin_learned.said).toMatch(/^Flow allows 50% more time here: when this was set on .+, the last 5 finished tasks in ‘Shed repairs’ had taken about 1\.6 times their estimates\.$/);
     expect(await blocksOf(server)).toEqual(blocks);
-    await connectAndSignIn(page, server.url);
+    await openAt(page, server);
     await openToday(page);
     const today = page.locator('section.today');
     await today.getByText('Deadlines', { exact: true }).click();
@@ -163,10 +195,10 @@ test.describe('What is learned and the last seven days, against a server from Ph
     const { task } = await learnedProject(server);
     const stated = await rowOf(server, task.id);
     const blocks = await blocksOf(server);
-    await workOut(server);
+    server = await workOut(request, server);
     const learned = await rowOf(server, task.id);
     const { changed_at: changedAt } = (await server.api('/learning')).values[0];
-    await connectAndSignIn(page, server.url);
+    await openAt(page, server);
     const row = await learningRow(page);
     const line = row.locator('.learned-line');
     await expect(line).toHaveCount(1);
@@ -189,8 +221,8 @@ test.describe('What is learned and the last seven days, against a server from Ph
     const { task } = await learnedProject(server);
     const stated = await rowOf(server, task.id);
     const blocks = await blocksOf(server);
-    await workOut(server);
-    await connectAndSignIn(page, server.url);
+    server = await workOut(request, server);
+    await openAt(page, server);
     const row = await learningRow(page);
     await expect(row.locator('.learned-line')).toHaveCount(1);
     await row.getByRole('checkbox', { name: 'Let Flow do this by itself' }).click();
@@ -213,7 +245,7 @@ test.describe('What is learned and the last seven days, against a server from Ph
     const read = await server.api('/briefing?kind=week');
     expect(read.suggestion).toMatchObject({ term: 'suggest_pause', project_id: garden.id });
     const blocks = await blocksOf(server);
-    await connectAndSignIn(page, server.url);
+    await openAt(page, server);
     const week = await openWeek(page);
     await expect(week).toContainText('In the last seven days: 5 tasks done, 5 of them in ‘Shed repairs’.');
     await expect(week).toContainText('‘Garden plan’ has not been touched for 4 weeks. You could pause it.');
@@ -232,7 +264,7 @@ test.describe('What is learned and the last seven days, against a server from Ph
     const blocks = await blocksOf(server);
     const tasks = await server.api('/tasks');
     const { revision } = await server.api('/revision');
-    await connectAndSignIn(page, server.url);
+    await openAt(page, server);
     const asked = requestsOf(page, server);
     const dialog = await askFlow(page, 'how did my week go');
     await expect(dialog.locator('.chat-msg.assistant').first()).toContainText('In the last seven days: 5 tasks done, 5 of them in ‘Shed repairs’.');
@@ -246,7 +278,7 @@ test.describe('What is learned and the last seven days, against a server from Ph
   test('/?do=week opens Today with the week read, and the address is cleaned', async ({ page, request }) => {
     server = await fresh(request);
     await overran(server, await newProject(server, 'Shed repairs'));
-    await connectAndSignIn(page, server.url);
+    await openAt(page, server);
     await page.goto('/?do=week');
     const week = page.locator('section.today').getByRole('region', { name: 'The last seven days' });
     await expect(week).toContainText('In the last seven days: 5 tasks done, 5 of them in ‘Shed repairs’.');
@@ -273,7 +305,7 @@ test.describe('Against a server from Phase 10', () => {
     expect((await server.fetch('/learning')).status()).toBe(404);
     const project = await newProject(server, 'Shed repairs');
     await newTask(server, 'Fit the shed door', { project_id: project.id, duration_minutes: 120, deadline_ts: today.now + 26 * H, deadline_kind: 'hard' });
-    await connectAndSignIn(page, server.url);
+    await openAt(page, server);
     const asked = requestsOf(page, server);
     await page.goto('/?do=week');
     await openToday(page);
