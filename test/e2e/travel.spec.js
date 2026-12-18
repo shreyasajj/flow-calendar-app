@@ -83,7 +83,10 @@ test.describe('The way there, remembered (a server from 12a on)', () => {
     server = null;
   });
 
-  test('S-04: an appointment at a place: give it 40 and 30 once, and the next one there has them with nothing typed; nothing is planned inside; the calendar draws the way', async ({ page, request }) => {
+  // What this proves is the page and the teaching: the two appointments are placed in the database as a
+  // sync leaves them, not brought by a calendar feed (a feed and a sync are the server's sources.test.js
+  // and plan-travel.test.js).
+  test('S-04, the page and the teaching (imported events placed in the database): give an appointment at a place 40 and 30 once, and the next one there has them with nothing typed; nothing is planned inside; the calendar draws the way', async ({ page, request }) => {
     server = await fresh(request);
     await server.api('/tasks', { method: 'POST', data: { title: 'Write the report', duration_minutes: 600, category: 'work', deadline_ts: AT + 3 * DAY, deadline_kind: 'soft' } });
     const first = imported(server, 'Dentist', TODAY_11, DENTAL);
@@ -129,7 +132,7 @@ test.describe('The way there, remembered (a server from 12a on)', () => {
     }
   });
 
-  test('an appointment at a new place shows Add the way there; answered with None needed, it is not shown for the next one there', async ({ page, request }) => {
+  test('an appointment at a new place (placed in the database) shows Add the way there; answered with None needed, it is not shown for the next one there', async ({ page, request }) => {
     server = await fresh(request);
     const first = imported(server, 'Physio', TODAY_11, PHYSIO);
     imported(server, 'Physio', TOMORROW_3, PHYSIO);
