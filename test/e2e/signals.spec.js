@@ -183,7 +183,7 @@ test.describe('A day started by two signals (a server from 12b on)', () => {
     });
     await block.getByRole('button', { name: 'Clear', exact: true }).click();
     await expect(knows(page)).toHaveCount(0);
-    expect(asked).toBe('This removes what Flow was told by your sensors. They can tell it when they next change.');
+    expect(asked).toBe('This removes what your sensors told Flow. Flow follows each one from its next change.');
     expect((await server.api('/signals')).readings).toEqual([]);
   });
 
