@@ -10,7 +10,10 @@
 // Phase 10 (E2E_OLD_SERVER_DIR): none of it shows and none of the new routes is asked for.
 //
 // The server and the browser run in a zone where it is now between noon and 1 PM. What day it is and
-// when, the file reads from the server (GET /today), never from this process's clock.
+// when, the file reads from the server (GET /today), never from this process's clock. The harness
+// cannot start a server at a pinned instant, so the dated task is made to hold whatever the day and
+// the hour (review M5): with the server's clock moved, by hand, to a Friday at 4:30 PM and to a
+// Saturday, every case here passed; at the Friday the case as it was failed.
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { askFlow, connectAndSignIn, openSettings, openToday, startServer, zoneAtNoon } from './helpers.js';
@@ -80,12 +83,17 @@ async function workOut(server) {
   await expect.poll(async () => (await server.api('/learning')).values.map((v) => [v.name, v.percent]), { timeout: 15000 }).toEqual([['Shed repairs', 50]]);
 }
 
-/** A project with five overruns and a dated task of it (two hours, due tomorrow afternoon by the server's clock). */
+/**
+ * A project with five overruns and a dated task of it: two hours of personal time (open every day,
+ * evenings on weekdays and most of a weekend day), due three days after the server's now. Both the
+ * stated margin and the learned one fit before the date whatever the day and the hour (review M5: a
+ * date tomorrow in work hours did not, on a Friday afternoon), so the learned one moves the start.
+ */
 async function learnedProject(server) {
   const project = await newProject(server, 'Shed repairs');
   await overran(server, project);
   const { now } = await serverToday(server);
-  const task = await newTask(server, 'Fit the shed door', { project_id: project.id, duration_minutes: 120, deadline_ts: now + 26 * H, deadline_kind: 'hard' });
+  const task = await newTask(server, 'Fit the shed door', { project_id: project.id, duration_minutes: 120, category: 'personal', deadline_ts: now + 72 * H, deadline_kind: 'hard' });
   return { project, task };
 }
 
@@ -144,7 +152,9 @@ test.describe('What is learned and the last seven days, against a server from Ph
     const today = page.locator('section.today');
     await today.getByText('Deadlines', { exact: true }).click();
     const row = today.locator('.today-deadlines li', { hasText: 'Fit the shed door' });
-    await expect(row.locator('.today-why')).toHaveText(after.margin_learned.said);
+    // Under the row, the short form (review H2); the whole sentence is "why"'s and Settings'.
+    expect(after.margin_learned.short).toBe('Earlier because work in ‘Shed repairs’ has run about 1.6 times over.');
+    await expect(row.locator('.today-why')).toHaveText(after.margin_learned.short);
     expect(await blocksOf(server)).toEqual(blocks);
   });
 
