@@ -18,6 +18,14 @@ export default function UpdatePrompt() {
     return () => window.removeEventListener('flow:update', onUpdate);
   }, []);
 
+  // Escape closes it, as every dialog of the page closes; the build is not snoozed (that is Later).
+  useEffect(() => {
+    if (!prompt) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setPrompt(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [prompt]);
+
   if (!prompt) return null;
   const { update, reason, message } = prompt;
   const close = () => setPrompt(null);
@@ -28,7 +36,7 @@ export default function UpdatePrompt() {
 
   return (
     <div className="modal-backdrop update-prompt">
-      <div className="modal" role="dialog" aria-labelledby="update-title">
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="update-title">
         <div className="modal-header">
           <h2 id="update-title">Update available</h2>
         </div>

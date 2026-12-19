@@ -76,8 +76,8 @@ function RemindersSection({ notify }) {
   };
 
   return (
-    <section>
-      <h2>🔔 Reminders</h2>
+    <section aria-labelledby="settings-app-reminders">
+      <h2 id="settings-app-reminders" tabIndex={-1}>🔔 Reminders</h2>
       <p className="hint">
         {nudges
           ? 'A notification on this phone when Flow has something worth saying: when to leave, when owed work begins, the last moment that keeps a fixed date.'
@@ -153,8 +153,8 @@ function UpdatesSection({ notify }) {
   };
 
   return (
-    <section>
-      <h2>⬆️ Updates</h2>
+    <section aria-labelledby="settings-app-updates">
+      <h2 id="settings-app-updates" tabIndex={-1}>⬆️ Updates</h2>
       <p className="hint">
         {version && <>This is Flow {version}. </>}
         Flow looks for a new release when it opens and every few hours, and only installs builds signed with the same
@@ -176,9 +176,9 @@ function UpdatesSection({ notify }) {
 export default function AppSettings({ notify }) {
   return (
     <>
-      <section>
-        <h2>📡 Server</h2>
-        <p className="hint">
+      <section aria-labelledby="settings-app-server">
+        <h2 id="settings-app-server" tabIndex={-1}>📡 Server</h2>
+        <p className="hint" role="status">
           Connected to <b>{getServerUrl()}</b>
         </p>
         <div className="inline-row">

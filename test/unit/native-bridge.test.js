@@ -85,6 +85,16 @@ describe('setupNative', () => {
     expect(hooks().navigate).toBe(true);
   });
 
+  it('in the shell the page is told it is the shell (14: Settings draws no Download my data, a file the WebView has no way to save)', async () => {
+    await start();
+    expect(hooks().shell).toBe(true);
+  });
+
+  it('in a desktop browser the page is not told it is the shell', async () => {
+    await start({ native: false });
+    expect(cap.setPlatform.mock.calls.some(([patch]) => 'shell' in patch)).toBe(false);
+  });
+
   it('in a desktop browser it is not: the app sets nothing, and the shared page decides from its browser', async () => {
     await start({ native: false });
     expect(cap.setPlatform.mock.calls.some(([patch]) => 'navigate' in patch)).toBe(false);

@@ -169,6 +169,9 @@ export async function setupNative() {
     // 12a: Navigate on Today is a geo: link the phone hands to its maps app. Whether this WebView passes
     // it on was not seen on a device (no JDK here): the device checklist's first item; AJ12 if it does not.
     navigate: true,
+    // 14: the page's Settings draws no "Download my data" here: a download from this WebView was never
+    // seen to work, and a file of everything told to Flow does not belong in the phone's downloads.
+    shell: true,
   });
 
   // Back from Authelia in the browser (com.flowcalendar.app://auth?code=…).
