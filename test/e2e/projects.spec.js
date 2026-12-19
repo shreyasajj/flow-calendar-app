@@ -98,7 +98,7 @@ test.describe('Projects and notes, against a server from 8a on', () => {
     await connectAndSignIn(page, server.url);
     await openProjects(page);
     await expect(page.getByRole('region', { name: 'Active' }).locator('.project-count')).toHaveText('3 active · limit 3');
-    await page.getByRole('button', { name: 'New project' }).click();
+    await page.locator('.projects-view').getByRole('button', { name: 'New project' }).click();
     await page.locator('.project-new').getByLabel('Name').fill('Learn Welsh');
     await page.locator('.project-new').getByRole('button', { name: 'Create' }).click();
     const question = page.getByRole('dialog', { name: 'Over the limit' });
@@ -239,7 +239,7 @@ test.describe('Against a server from 7b', () => {
     await expect(form).toBeVisible();
     await expect(form.getByText('Done when (optional)')).toHaveCount(0);
     await expect(form.getByText('Leave a note')).toHaveCount(0);
-    await form.getByRole('button', { name: '✕' }).click();
+    await form.getByRole('button', { name: 'Close dialog' }).click();
     await openTasks(page);
     await expect(page.getByRole('tab')).toHaveCount(0);
     await expect(page.locator('.projects-view')).toHaveCount(0);

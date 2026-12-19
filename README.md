@@ -249,6 +249,8 @@ from the internet, use HTTPS.
 | `cd android && ./gradlew testDebugUnitTest jacocoTestReport lintDebug` | Unit: **happy and unhappy paths** | JVM tests with Robolectric: share-sheet text and launcher shortcuts, the home-screen widget, the quick-settings tile on Android 13 and 14, plus coverage (JaCoCo) and Android lint |
 | `cd android && ./gradlew connectedDebugAndroidTest` | Instrumented | Tests on a connected phone or emulator (real Intents and URIs) |
 
+The page is tested against the server it is built from and the one before it (`E2E_OLD_SERVER_DIR`, today the server of Phase 13); older servers are not tested. Phase 14 adds `a11y.spec.js` (the keyboard alone: Today's next action, the voice dialog, Settings' jump link to Your data) and `export.spec.js` (**Download my data** saves a file that parses and holds no calendar password; the Android shell stand-in draws no button; against the Phase 13 server Settings has no Your data and asks for nothing it lacks), each starting server and page at a pinned Monday 9:00 UTC.
+
 Failure handling (wrong password, offline, unreachable or wrong servers) is tested at the component level, where each failure can be forced on demand. End-to-end tests cover the flows users take when everything is working. The shared UI's own component tests live in the server repo's [`web/test`](https://github.com/shreyasajj/flow-calander/tree/master/web/test).
 
 Every PR gets a **CI report comment**, updated on each push, with every check, lint results, test counts per suite, and coverage of the files each unit suite owns and overall (across all of the app's source files, with a per-file breakdown).

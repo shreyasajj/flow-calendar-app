@@ -201,7 +201,7 @@ test.describe('Against a server from 8b', () => {
     await expect(page.locator('.inbox-panel')).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Remembered' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Remember this' })).toHaveCount(0);
-    await page.locator('.inbox-panel').getByRole('button', { name: '✕' }).click();
+    await page.locator('.inbox-panel').getByRole('button', { name: 'Close dialog' }).click();
     // Shared text: Save for later, no Remember this.
     await page.goto(`/?text=${encodeURIComponent('The tide tables are on page 4.')}`);
     const dialog = page.locator('.voice-modal');

@@ -113,7 +113,7 @@ test.describe('The way there, remembered (a server from 12a on)', () => {
     // The calendar draws the next one with its way, said as last time.
     await openCalendar(page);
     const drawn = page.locator('.cal-item.event[title*="as last time"]');
-    for (let i = 0; i < 7 && !(await drawn.count()); i++) await page.getByRole('button', { name: '›' }).click();
+    for (let i = 0; i < 7 && !(await drawn.count()); i++) await page.getByRole('button', { name: 'Later', exact: true }).click();
     await expect(drawn).toHaveAttribute('title', 'Dentist · +40 min before · +30 min after (as last time)');
   });
 

@@ -225,7 +225,7 @@ test.describe('What Flow says, against a server from 7a', () => {
       await expect(toast(page)).toHaveText(/^Quiet until .+, except when it is time to leave or a fixed date is at stake\.$/);
       await expect(panel).toContainText(/Quiet until .+ · end/);
       expect((await server.api('/nudges')).quiet_until).toBeGreaterThan(Date.now());
-      await panel.getByRole('button', { name: '✕' }).click();
+      await panel.getByRole('button', { name: 'Close dialog' }).click();
       await expect(line(page)).toContainText(/Quiet until .+ · end/);
       await line(page).getByRole('button', { name: 'end' }).click();
       await expect(toast(page)).toHaveText("I'll speak up when something needs you.");
@@ -367,7 +367,7 @@ test.describe('Against a server from 6b', () => {
     await expect(panel).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Quiet until tonight' })).toHaveCount(0);
     await expect(panel.locator('.nudge-row')).toHaveCount(0);
-    await panel.getByRole('button', { name: '✕' }).click();
+    await panel.getByRole('button', { name: 'Close dialog' }).click();
     // The phone: the page's own reminders, as before, and none of the nudges' kind.
     await expect.poll(async () => (await alarms(page)).filter((a) => a.title === 'Dentist').map((a) => a.at)).toEqual([start - 5 * MIN]);
     expect((await alarms(page)).filter((a) => a.extra?.kind === 'nudge')).toEqual([]);

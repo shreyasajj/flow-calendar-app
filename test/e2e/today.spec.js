@@ -131,7 +131,7 @@ test.describe('Today against a server from P5 on', () => {
     // Page forward a week at a time; each shown week's days are read before its headers offer a menu.
     const shown = page.getByRole('button', { name: new RegExp(`^Day type for ${longDate(day)}:`) });
     for (let i = 0; i < 16 && !(await shown.count()); i += 1) {
-      await page.getByRole('button', { name: '›' }).click();
+      await page.getByRole('button', { name: 'Later', exact: true }).click();
       await expect(page.getByRole('button', { name: /^Day type for / }).last()).toBeVisible();
     }
     await expect(page.getByRole('button', { name: `Day type for ${longDate(day)}: Office day` })).toBeVisible();
@@ -179,7 +179,7 @@ test.describe('Today against a server from P5 on', () => {
     await openCalendar(page);
     await findBlock(page, 'Ship the release');
     for (let i = 0; i < 4 && !(await page.getByRole('button', { name: new RegExp(`^Day type for ${longDate(day)}`) }).count()); i += 1) {
-      await page.getByRole('button', { name: '›' }).click();
+      await page.getByRole('button', { name: 'Later', exact: true }).click();
     }
     await page.getByRole('button', { name: new RegExp(`^Day type for ${longDate(day)}`) }).click();
     const menu = page.getByRole('menu');

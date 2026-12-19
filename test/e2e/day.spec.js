@@ -42,7 +42,7 @@ const clock = (ts) => new Date(ts).toLocaleTimeString('en-US', { timeZone: 'UTC'
 /** The break drawn on the calendar that starts at `start`, paging forward until it shows. */
 async function findBreak(page, start) {
   const brk = page.getByRole('img', { name: new RegExp(`^Break, ${clock(start).replace(/\s/g, '\\s')}`) }).first();
-  for (let i = 0; i < 21 && !(await brk.count()); i += 1) await page.getByRole('button', { name: '›' }).click();
+  for (let i = 0; i < 21 && !(await brk.count()); i += 1) await page.getByRole('button', { name: 'Later', exact: true }).click();
   await expect(brk).toBeVisible();
   return brk;
 }

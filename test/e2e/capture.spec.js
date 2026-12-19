@@ -46,7 +46,7 @@ test.describe('Thoughts handed to Flow are kept', () => {
     await connectAndSignIn(page);
     await page.goto(`/?text=${encodeURIComponent(text)}`);
     await expect(page.getByPlaceholder(/type it here/)).toHaveValue(text);
-    await page.locator('.voice-modal').getByRole('button', { name: '✕' }).click();
+    await page.locator('.voice-modal').getByRole('button', { name: 'Close dialog' }).click();
     await expect(page.locator('.toast')).toContainText('Saved');
     await expect.poll(async () => (await capturesOf(request, text)).length).toBe(1);
   });

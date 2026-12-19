@@ -106,7 +106,7 @@ export async function findBlock(page, title) {
   if (await page.locator('section.today').count()) await openCalendar(page);
   const block = page.locator('.cal-item.block', { has: page.locator('.item-title', { hasText: title }) }).first();
   for (let page_ = 0; page_ < 21 && !(await block.count()); page_ += 1) {
-    await page.getByRole('button', { name: '›' }).click();
+    await page.getByRole('button', { name: 'Later', exact: true }).click();
   }
   await expect(block).toBeVisible();
   return block;
