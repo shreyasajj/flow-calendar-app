@@ -1,8 +1,8 @@
 // The page from the keyboard alone (Phase 14, AA3), the built PWA against a real server: Tab reaches
 // Today's next action, Enter opens its form, Escape closes it and focus is back where it was; the voice
-// dialog, opened by the keyboard, keeps Tab inside and closes with Escape; Settings' jump link to
-// "Your data" lands on its heading. Server and page start at a pinned Monday 9:00 (UTC), so the next
-// action is the same whatever the hour of the run.
+// dialog, opened by the keyboard, keeps Tab inside (moving among its controls) and closes with
+// Escape; Settings' jump link to "Your data", reached with Tab, lands on its heading. Server and
+// page start at a pinned Monday 9:00 (UTC), so the next action is the same whatever the hour of the run.
 import { test, expect } from '@playwright/test';
 import { connectAndSignIn, openSettings, pinPage, startServer } from './helpers.js';
 
@@ -55,8 +55,13 @@ test('the voice dialog opens from its button by the keyboard, keeps Tab inside a
   await expect(dialog).toBeVisible();
   for (let i = 0; i < 12; i += 1) {
     await page.keyboard.press('Tab');
-    expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+    expect(await dialog.evaluate((d) => {
+      (window.visited ??= new Set()).add(document.activeElement);
+      return d.contains(document.activeElement);
+    })).toBe(true);
   }
+  // Tab moved among the dialog's controls, not stuck on one.
+  expect(await page.evaluate(() => window.visited.size)).toBeGreaterThan(1);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
 });
@@ -64,8 +69,8 @@ test('the voice dialog opens from its button by the keyboard, keeps Tab inside a
 test('Settings\' jump link to "Your data" lands on its heading', async ({ page, request }) => {
   await open(page, request);
   await openSettings(page);
-  const link = page.getByRole('navigation', { name: 'On this page' }).getByRole('link', { name: 'Your data' });
-  await link.focus();
+  expect(await tabTo(page, () => document.activeElement?.tagName === 'A' && document.activeElement.textContent === 'Your data'
+    && document.activeElement.closest('nav')?.getAttribute('aria-label') === 'On this page')).toBe(true);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Your data' })).toBeFocused();
 });
