@@ -5,32 +5,35 @@
 // was said. Each test runs a server of its own on a fresh database. The last pair runs the same build
 // against a server from before 6a (E2E_OLD_SERVER_DIR): none of this shows, and the rest still works.
 //
-// The server and the browser run in a zone where it is now between noon and 1 PM, chosen when the
-// suite starts, so "tonight" is ahead and today's hours are open whatever the hour of the run.
+// The server and the browser start at a pinned Monday 12:15 PM UTC (below), so "tonight" is ahead and today's hours are open whatever the hour of the run.
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
-import { connectAndSignIn, openSettings, openTasks, startServer } from './helpers.js';
+import { connectAndSignIn, openSettings, openTasks, pinPage, pinnable, startServer } from './helpers.js';
 
-/** An Etc/GMT zone in which the hour now is 12 (offsets run from -12 to +14 hours). */
-function zoneAtNoon(now = Date.now()) {
-  let offset = 12 - new Date(now).getUTCHours();
-  if (offset < -12) offset += 24;
-  if (offset > 14) offset -= 24;
-  return offset === 0 ? 'UTC' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
-}
-const ZONE = zoneAtNoon();
+// Server and page start at a pinned Monday 12:15 PM in this zone (Phase 14, AA4), the hour this file
+// chose a zone for, whatever the hour of the run; a server too old to be pinned (before Phase 13)
+// runs on the real clock, and so does its page.
+const ZONE = 'UTC';
+const AT = Date.UTC(2030, 0, 7, 12, 15);
 test.use({ timezoneId: ZONE, locale: 'en-US' });
 
 /** Work hours are open now on a weekday, personal hours on a weekend (the defaults: 9–17 and 9–19). */
-const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(Date.now()));
+const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(AT));
 const category = () => (weekend() ? 'personal' : 'work');
 
 /** A fresh server in that zone, without the sample tasks a fresh install makes. */
 async function freshServer(request, options = {}) {
-  const server = await startServer(request, { tz: ZONE, ...options });
+  const pinned = pinnable(options.serverDir);
+  const server = await startServer(request, { tz: ZONE, ...(pinned ? { now: AT } : {}), ...options });
+  server.pinned = pinned;
   for (const t of await server.api('/tasks')) await server.api(`/tasks/${t.id}`, { method: 'DELETE' });
   return server;
 }
+/** Sign in with the page's clock at the server's pinned instant (when it is pinned). */
+const signIn = async (page, server) => {
+  if (server.pinned) await pinPage(page, AT);
+  await connectAndSignIn(page, server.url);
+};
 
 /**
  * A day a reset changes: started (when day shape is on), then one task planned now and kept there by
@@ -56,7 +59,7 @@ test.describe('Taking things back, against a server from 6a on', () => {
   test('delete a task, undo it from the line, and it is planned again', async ({ page, request }) => {
     server = await freshServer(request);
     const { task } = await server.api('/tasks', { method: 'POST', data: { title: 'Undo me', duration_minutes: 60 } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await openTasks(page);
     await page.locator('.task-row', { hasText: 'Undo me' }).click();
     await page.getByRole('button', { name: 'Delete' }).click();
@@ -75,7 +78,7 @@ test.describe('Taking things back, against a server from 6a on', () => {
     server = await freshServer(request);
     const { task } = await server.api('/tasks', { method: 'POST', data: { title: 'Water the plants', duration_minutes: 30 } });
     await server.api(`/tasks/${task.id}`, { method: 'PATCH', data: { status: 'done' } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await openSettings(page);
     await page.locator('summary', { hasText: /^Recent changes$/ }).click();
     const fold = page.locator('details', { has: page.locator('summary', { hasText: /^Recent changes$/ }) });
@@ -93,7 +96,7 @@ test.describe('Taking things back, against a server from 6a on', () => {
   test('reset the day and undo it: the plan of before comes back', async ({ page, request }) => {
     server = await freshServer(request);
     const before = await dayToReset(server);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const today = page.locator('section.today');
     await today.getByRole('button', { name: 'Plan the rest of today again' }).click();
     // From 8a the sentence leaves out the time ("Planned the rest of today again."); before, "Planned again from 2 PM.".
@@ -110,7 +113,7 @@ test.describe('Taking things back, against a server from 6a on', () => {
   test('the Reset my day shortcut resets once', async ({ page, request }) => {
     server = await freshServer(request);
     await dayToReset(server);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await page.goto('/?action=reset-day');
     await expect(page.locator('.today-reset-said')).toContainText(/^(Planned again from |Planned the rest of today again\.)/);
     await expect.poll(() => new URL(page.url()).search).toBe('');
@@ -128,7 +131,7 @@ test.describe('Taking things back, against a server from 6a on', () => {
     const back = await server.api('/say', { method: 'POST', data: { text: 'undo that', source: 'home_assistant' } });
     expect(back.spoken).toMatch(/^Took back: Planned the rest of today again from \d{1,2}(:\d\d)? PM\./);
     expect(await blocksOf(server)).toEqual(before);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await openSettings(page);
     await page.locator('summary', { hasText: /^Recent changes$/ }).click();
     await expect(page.locator('li.undone', { hasText: 'Planned the rest of today again' })).toContainText('Taken back');
@@ -150,7 +153,7 @@ test.describe('Taking things back, against a server from 6a on', () => {
 
   test('take tonight off from Today when nothing needs it, and undo it', async ({ page, request }) => {
     server = await freshServer(request);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const said = await askTonight(page);
     await expect(said).toContainText(/^Yes, you can take tonight off \(.+\): nothing would be late\./);
     await said.getByRole('button', { name: 'Take it' }).click();
@@ -166,7 +169,7 @@ test.describe('Taking things back, against a server from 6a on', () => {
   test('a yes-but is taken and what it costs is said', async ({ page, request }) => {
     server = await freshServer(request);
     await needsTonight('soft');
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const said = await askTonight(page);
     await expect(said).toContainText(/^Yes, you can take tonight off \(.+\), but not everything stays on time\./);
     await said.getByRole('button', { name: 'Take it' }).click();
@@ -178,7 +181,7 @@ test.describe('Taking things back, against a server from 6a on', () => {
   test('a no is never taken without "anyway"; anyway takes it and says what is short', async ({ page, request }) => {
     server = await freshServer(request);
     await needsTonight('hard');
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const said = await askTonight(page);
     await expect(said).toContainText(/^No, not tonight/);
     await expect(said.getByRole('button', { name: 'Take it', exact: true })).toHaveCount(0);
@@ -210,7 +213,7 @@ test.describe('Against a server from before 6a', () => {
     test.skip((await server.fetch('/today')).status() === 404, 'E2E_OLD_SERVER_DIR is a server from before P5');
     if ((await server.api('/day')).shape.on) await server.api('/day/start', { method: 'POST', data: { source: 'button' } });
     const { task } = await server.api('/tasks', { method: 'POST', data: { title: 'Plain old task', duration_minutes: 30 } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const today = page.locator('section.today');
     await expect(today.getByRole('heading', { name: 'Today' })).toBeVisible();
     await expect(today.getByRole('button', { name: 'Plan the rest of today again' })).toHaveCount(0);
@@ -232,7 +235,7 @@ test.describe('Against a server from before 6a', () => {
   test('the Reset my day shortcut does nothing, and the address is tidied', async ({ page, request }) => {
     server = await freshServer(request, { serverDir: path.resolve(oldDir) });
     test.skip((await server.fetch('/autonomy')).status() !== 404, 'E2E_OLD_SERVER_DIR is a server from 6a on');
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await page.goto('/?action=reset-day');
     await expect(page.locator('.app')).toBeVisible();
     await expect.poll(() => new URL(page.url()).search).toBe('');

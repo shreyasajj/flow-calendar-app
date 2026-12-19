@@ -3,10 +3,26 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { connectAndSignIn, findBlock, openSettings, startServer } from './helpers.js';
+import { connectAndSignIn, findBlock, openSettings, pinPage, pinnable, startServer } from './helpers.js';
 
 // The servers run in UTC; so does the browser, so that "today" is the same day on both.
 test.use({ timezoneId: 'UTC', locale: 'en-US' });
+
+// Server and page start at a pinned Monday 12:15 PM UTC (Phase 14, AA4), whatever the hour of the run;
+// a server too old to be pinned (before Phase 13) runs on the real clock, and so does its page.
+const AT = Date.UTC(2030, 0, 7, 12, 15);
+/** A server of its own, at AT when it can be pinned. */
+async function start(request, options = {}) {
+  const pinned = pinnable(options.serverDir);
+  const server = await startServer(request, { ...(pinned ? { now: AT } : {}), ...options });
+  server.pinned = pinned;
+  return server;
+}
+/** Sign in with the page's clock at the server's pinned instant (when it is pinned). */
+const signIn = async (page, server) => {
+  if (server.pinned) await pinPage(page, AT);
+  await connectAndSignIn(page, server.url);
+};
 
 const MIN = 60 * 1000;
 const H = 60 * MIN;
@@ -15,7 +31,7 @@ const isPhone = (page) => (page.viewportSize()?.width ?? 1000) < 700;
 
 /** Midnight (UTC) of the first Monday to Friday at least two days from now: a work day whose hours are all ahead. */
 function workDayAhead() {
-  let d = new Date(Date.now() + 2 * DAY);
+  let d = new Date(AT + 2 * DAY);
   d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
   while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d = new Date(d.getTime() + DAY);
   return d.getTime();
@@ -55,8 +71,8 @@ test.describe('Day shape against a server from P4 on', () => {
   });
 
   test('start my day from the calendar', async ({ page, request }) => {
-    server = await startServer(request);
-    await connectAndSignIn(page, server.url);
+    server = await start(request);
+    await signIn(page, server);
     const button = page.getByRole('button', { name: 'Start my day' });
     await expect(button).toBeVisible();
     await button.click();
@@ -64,7 +80,7 @@ test.describe('Day shape against a server from P4 on', () => {
     await expect(button).toHaveCount(0);
     const today = await todayOf(server);
     expect(today.start_source).toBe('button');
-    expect(today.started_at).toBeGreaterThan(Date.now() - 5 * MIN);
+    expect(today.started_at).toBeGreaterThan(AT - 5 * MIN);
     // Reloading offers nothing more: the day is started once.
     await page.reload();
     await expect(page.locator('.app')).toBeVisible();
@@ -75,8 +91,8 @@ test.describe('Day shape against a server from P4 on', () => {
     const manifest = JSON.parse(fs.readFileSync(path.resolve('public/manifest.webmanifest'), 'utf8'));
     const shortcut = manifest.shortcuts.find((s) => s.name === 'Start my day');
     expect(shortcut.url).toBe('/?action=start-day');
-    server = await startServer(request);
-    await connectAndSignIn(page, server.url);
+    server = await start(request);
+    await signIn(page, server);
     await page.goto(shortcut.url);
     await expect(page.locator('.toast')).toContainText('Good morning — today is planned from now');
     await expect(page.getByRole('button', { name: 'Start my day' })).toHaveCount(0);
@@ -84,11 +100,11 @@ test.describe('Day shape against a server from P4 on', () => {
   });
 
   test('turn on day shape from the offer and see breaks appear', async ({ page, request }) => {
-    server = await startServer(request, { upgraded: true });
+    server = await start(request, { upgraded: true });
     const from = workDayAhead();
     const { task } = await server.api('/tasks', { method: 'POST', data: { title: 'Write the long report', duration_minutes: 300, earliest_start_ts: from } });
     expect((await server.api('/schedule')).shape).toEqual([]);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
 
     const offer = page.locator('.offer-card');
     await expect(offer).toContainText('Flow can shape your day');
@@ -110,7 +126,7 @@ test.describe('Day shape against a server from P4 on', () => {
   });
 
   test('with day shape on, the calendar shows a session and its break', async ({ page, request }) => {
-    server = await startServer(request);
+    server = await start(request);
     const from = workDayAhead();
     const { task } = await server.api('/tasks', { method: 'POST', data: { title: 'Deep work on the parser', duration_minutes: 300, earliest_start_ts: from } });
     const { blocks, shape } = await server.api('/schedule');
@@ -120,7 +136,7 @@ test.describe('Day shape against a server from P4 on', () => {
     expect(mine.some((b) => b.end_ts === breaks[0].start_ts)).toBe(true); // the break follows the session
     expect(mine.every((b) => !overlaps(b, breaks[0].start_ts, breaks[0].end_ts))).toBe(true);
 
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await findBlock(page, 'Deep work on the parser');
     const brk = await findBreak(page, breaks[0].start_ts);
     const words = (ts) => clock(ts).replace(/\s/g, '\\s');
@@ -128,13 +144,13 @@ test.describe('Day shape against a server from P4 on', () => {
   });
 
   test('mark tomorrow as a day off and see work move', async ({ page, request }) => {
-    server = await startServer(request);
+    server = await start(request);
     const day = workDayAhead();
     const { task } = await server.api('/tasks', { method: 'POST', data: { title: 'Quarterly numbers', duration_minutes: 120, earliest_start_ts: day } });
     const onDay = (list) => list.filter((b) => b.task_id === task.id && overlaps(b, day, day + DAY));
     expect(onDay((await server.api('/schedule')).blocks).length).toBeGreaterThan(0);
 
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await findBlock(page, 'Quarterly numbers');
     await page.getByRole('button', { name: `Day type for ${longDate(day)}: Usual` }).click();
     await page.getByRole('menuitemradio', { name: 'Day off' }).click();
@@ -149,7 +165,7 @@ test.describe('Day shape against a server from P4 on', () => {
   });
 
   test('give a meeting travel time and see the plan keep clear of it', async ({ page, request }) => {
-    server = await startServer(request);
+    server = await start(request);
     const day = workDayAhead();
     const meeting = { start: day + 11 * H, end: day + 12 * H };
     const { event } = await server.api('/events', { method: 'POST', data: { title: 'Meeting across town', start_ts: meeting.start, end_ts: meeting.end } });
@@ -157,7 +173,7 @@ test.describe('Day shape against a server from P4 on', () => {
     const mine = (list) => list.filter((b) => b.task_id === task.id);
     expect(mine((await server.api('/schedule')).blocks).some((b) => overlaps(b, meeting.start - H, meeting.start))).toBe(true);
 
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await findBlock(page, 'Fill the day');
     await page.locator('.cal-item.event', { hasText: 'Meeting across town' }).first().click();
     await page.getByText('More', { exact: true }).click();
@@ -171,8 +187,8 @@ test.describe('Day shape against a server from P4 on', () => {
   });
 
   test('"good morning" through the voice dialog\'s Save for later starts the day', async ({ page, request }) => {
-    server = await startServer(request);
-    await connectAndSignIn(page, server.url);
+    server = await start(request);
+    await signIn(page, server);
     // Since the 9a review (Decision 2) "Save for later" asks the rule first: a command is carried out,
     // and said in the notice where a kept thought is said.
     await openVoice(page);
@@ -198,11 +214,11 @@ test.describe('Day shape against a server from before P4', () => {
   });
 
   test('on a server without day shape the app shows the plan, no offer, no start button, no day menu, and Settings saves hours as before', async ({ page, request }) => {
-    server = await startServer(request, { serverDir: path.resolve(oldDir) });
+    server = await start(request, { serverDir: path.resolve(oldDir) });
     // E2E_OLD_SERVER_DIR may name a later server (the P4 one, for the pair of P5): then this pair has nothing to check.
     test.skip((await server.fetch('/day')).status() !== 404, 'E2E_OLD_SERVER_DIR is a server from P4 on');
     await server.api('/tasks', { method: 'POST', data: { title: 'Plain old task', duration_minutes: 60 } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await findBlock(page, 'Plain old task');
     await expect(page.locator('.offer-card')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Start my day' })).toHaveCount(0);

@@ -6,10 +6,26 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { connectAndSignIn, findBlock, openCalendar, openTasks, startServer } from './helpers.js';
+import { connectAndSignIn, findBlock, openCalendar, openTasks, pinPage, pinnable, startServer } from './helpers.js';
 
 // The servers run in UTC; so does the browser, so that "today" is the same day on both.
 test.use({ timezoneId: 'UTC', locale: 'en-US' });
+
+// Server and page start at a pinned Monday 12:15 PM UTC (Phase 14, AA4), whatever the hour of the run;
+// a server too old to be pinned (before Phase 13) runs on the real clock, and so does its page.
+const AT = Date.UTC(2030, 0, 7, 12, 15);
+/** A server of its own, at AT when it can be pinned. */
+async function start(request, options = {}) {
+  const pinned = pinnable(options.serverDir);
+  const server = await startServer(request, { ...(pinned ? { now: AT } : {}), ...options });
+  server.pinned = pinned;
+  return server;
+}
+/** Sign in with the page's clock at the server's pinned instant (when it is pinned). */
+const signIn = async (page, server) => {
+  if (server.pinned) await pinPage(page, AT);
+  await connectAndSignIn(page, server.url);
+};
 
 const MIN = 60 * 1000;
 const H = 60 * MIN;
@@ -19,7 +35,7 @@ const todayTab = (page) => (isPhone(page) ? page.locator('.bottom-nav') : page.l
 
 /** Midnight (UTC) of the first Monday to Friday at least two days from now: a work day whose hours are all ahead. */
 function workDayAhead() {
-  let d = new Date(Date.now() + 2 * DAY);
+  let d = new Date(AT + 2 * DAY);
   d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
   while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d = new Date(d.getTime() + DAY);
   return d.getTime();
@@ -39,9 +55,9 @@ test.describe('Today against a server from P5 on', () => {
   });
 
   test('the app opens on Today, says what to do now and whether this is free time, as the server says', async ({ page, request }) => {
-    server = await startServer(request);
+    server = await start(request);
     await server.api('/tasks', { method: 'POST', data: { title: 'Write the report', duration_minutes: 90 } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const today = page.locator('section.today');
     await expect(today.getByRole('heading', { name: 'Today' })).toBeVisible();
     await expect(todayTab(page)).toHaveClass(/active/);
@@ -64,8 +80,8 @@ test.describe('Today against a server from P5 on', () => {
     const manifest = JSON.parse(fs.readFileSync(path.resolve('public/manifest.webmanifest'), 'utf8'));
     const shortcut = manifest.shortcuts.find((s) => s.name === 'What now?');
     expect(shortcut.url).toBe('/?view=today');
-    server = await startServer(request);
-    await connectAndSignIn(page, server.url);
+    server = await start(request);
+    await signIn(page, server);
     await openCalendar(page);
     await page.goto(shortcut.url);
     await expect(page.locator('section.today').getByRole('heading', { name: 'Today' })).toBeVisible();
@@ -73,9 +89,9 @@ test.describe('Today against a server from P5 on', () => {
   });
 
   test('"Could I take time off?" answers and changes nothing', async ({ page, request }) => {
-    server = await startServer(request);
-    await server.api('/tasks', { method: 'POST', data: { title: 'Due tonight', duration_minutes: 60, deadline_ts: Date.now() + 6 * H, deadline_kind: 'hard' } });
-    await connectAndSignIn(page, server.url);
+    server = await start(request);
+    await server.api('/tasks', { method: 'POST', data: { title: 'Due tonight', duration_minutes: 60, deadline_ts: AT + 6 * H, deadline_kind: 'hard' } });
+    await signIn(page, server);
     const before = { revision: (await server.api('/revision')).revision, schedule: await server.api('/schedule') };
     await page.getByText('Could I take time off?').click();
     await page.getByRole('button', { name: 'The next hour' }).click();
@@ -87,8 +103,8 @@ test.describe('Today against a server from P5 on', () => {
   });
 
   test('a thought waiting to be sorted makes the answer an estimate, and sorting it makes it confirmed', async ({ page, request }) => {
-    server = await startServer(request);
-    await connectAndSignIn(page, server.url);
+    server = await start(request);
+    await signIn(page, server);
     const today = page.locator('section.today');
     await expect(today.getByText('Estimate', { exact: true })).toHaveCount(0);
     // No model is set up on this server: the thought stays unsorted.
@@ -105,9 +121,9 @@ test.describe('Today against a server from P5 on', () => {
   });
 
   test('"what should I do now" through /api/say names what Today shows', async ({ page, request }) => {
-    server = await startServer(request);
+    server = await start(request);
     await server.api('/tasks', { method: 'POST', data: { title: 'Answer the auditor', duration_minutes: 60, priority: 'asap' } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const answer = await server.api('/today');
     const reply = await server.api('/say', { method: 'POST', data: { text: 'what should I do now', source: 'home_assistant' } });
     const shown = page.locator('section.today .today-action');
@@ -123,10 +139,10 @@ test.describe('Today against a server from P5 on', () => {
   });
 
   test('next week\'s office day shows on the calendar', async ({ page, request }) => {
-    server = await startServer(request);
+    server = await start(request);
     const day = workDayAhead() + 7 * DAY;
     await server.api(`/day/${dateOf(day)}/profile`, { method: 'PUT', data: { day_profile_id: 'office' } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await openCalendar(page);
     // Page forward a week at a time; each shown week's days are read before its headers offer a menu.
     const shown = page.getByRole('button', { name: new RegExp(`^Day type for ${longDate(day)}:`) });
@@ -138,10 +154,10 @@ test.describe('Today against a server from P5 on', () => {
   });
 
   test('a block past the next two hours may still move, and its form says why it is there', async ({ page, request }) => {
-    server = await startServer(request);
+    server = await start(request);
     const from = workDayAhead();
     await server.api('/tasks', { method: 'POST', data: { title: 'Plan the offsite', duration_minutes: 60, earliest_start_ts: from } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const block = await findBlock(page, 'Plan the offsite');
     await expect(block).toHaveClass(/tentative/);
     await expect(block).toHaveAttribute('title', /may still move$/);
@@ -151,7 +167,7 @@ test.describe('Today against a server from P5 on', () => {
   });
 
   test('extra hours taken from an option are added to the day, and removed from its menu', async ({ page, request }) => {
-    server = await startServer(request);
+    server = await start(request);
     const day = workDayAhead();
     // A task that must be done by 20:00 that day and starts there: grow it until working longer helps.
     const { task } = await server.api('/tasks', { method: 'POST', data: { title: 'Ship the release', duration_minutes: 480, earliest_start_ts: day, deadline_ts: day + 20 * H, deadline_kind: 'hard' } });
@@ -165,7 +181,7 @@ test.describe('Today against a server from P5 on', () => {
     expect(option, 'an add_window option').toBeTruthy();
     expect(option.day).toBe(dateOf(day));
 
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await openTasks(page);
     await page.locator('.task-row', { hasText: 'Ship the release' }).click();
     const why = page.getByRole('region', { name: "Why it doesn't fit" });
@@ -202,11 +218,11 @@ test.describe('Today against a server from before P5', () => {
   });
 
   test('it opens on the calendar with no Today tab, and no control of P5 is left dead', async ({ page, request }) => {
-    server = await startServer(request, { serverDir: path.resolve(oldDir) });
+    server = await start(request, { serverDir: path.resolve(oldDir) });
     // E2E_OLD_SERVER_DIR may name a later server (the P5 one, for the pair of 6a): then this pair has nothing to check.
     test.skip((await server.fetch('/today')).status() !== 404, 'E2E_OLD_SERVER_DIR is a server from P5 on');
     await server.api('/tasks', { method: 'POST', data: { title: 'Plain old task', duration_minutes: 60, earliest_start_ts: workDayAhead() } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await expect(page.locator('.calendar')).toBeVisible();
     await expect(page.locator('section.today')).toHaveCount(0);
     await expect(todayTab(page)).toHaveCount(0);
@@ -219,9 +235,9 @@ test.describe('Today against a server from before P5', () => {
   });
 
   test('the "What now?" shortcut opens the calendar', async ({ page, request }) => {
-    server = await startServer(request, { serverDir: path.resolve(oldDir) });
+    server = await start(request, { serverDir: path.resolve(oldDir) });
     test.skip((await server.fetch('/today')).status() !== 404, 'E2E_OLD_SERVER_DIR is a server from P5 on');
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await page.goto('/?view=today');
     await expect(page.locator('.calendar')).toBeVisible();
     await expect(page.locator('section.today')).toHaveCount(0);

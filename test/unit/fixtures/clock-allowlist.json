@@ -8,67 +8,17 @@
     "test/e2e/app.spec.js": {
       "uses": 12,
       "why": "pending",
-      "note": "a zone where it is noon now (zoneAtNoon) and the real clock; to start server and page at a pinned instant (startServer now, pinPage) in AA4"
-    },
-    "test/e2e/assistant.spec.js": {
-      "uses": 1,
-      "why": "pending",
-      "note": "a zone where it is noon now (zoneAtNoon) and the real clock; to start server and page at a pinned instant (startServer now, pinPage) in AA4"
+      "note": "not pinned (not attempted): it runs on the suite's one shared server (run-server.mjs), started on the real clock for every file that uses it; most readings make titles unique, one dates a repeat a day back and one a hard deadline an hour ahead"
     },
     "test/e2e/capture.spec.js": {
       "uses": 3,
-      "why": "pending",
-      "note": "a zone where it is noon now (zoneAtNoon) and the real clock; to start server and page at a pinned instant (startServer now, pinPage) in AA4"
-    },
-    "test/e2e/day.spec.js": {
-      "uses": 2,
-      "why": "pending",
-      "note": "a zone where it is noon now (zoneAtNoon) and the real clock; to start server and page at a pinned instant (startServer now, pinPage) in AA4"
-    },
-    "test/e2e/focus.spec.js": {
-      "uses": 2,
-      "why": "pending",
-      "note": "a zone where it is noon now (zoneAtNoon) and the real clock; to start server and page at a pinned instant (startServer now, pinPage) in AA4"
-    },
-    "test/e2e/helpers.js": {
-      "uses": 1,
-      "why": "pending",
-      "note": "zoneAtNoon reads the real clock by default: the zone in which it is noon now; it goes when no file calls it (AA4)"
+      "why": "window",
+      "note": "each reading only makes a title unique on the suite's shared server; no hour or weekday changes what is asserted"
     },
     "test/e2e/learning.spec.js": {
       "uses": 1,
-      "why": "pending",
-      "note": "a zone where it is noon now (zoneAtNoon) and the real clock; to start server and page at a pinned instant (startServer now, pinPage) in AA4"
-    },
-    "test/e2e/nudges.spec.js": {
-      "uses": 26,
-      "why": "pending",
-      "note": "a zone where it is noon now (zoneAtNoon) and the real clock; to start server and page at a pinned instant (startServer now, pinPage) in AA4"
-    },
-    "test/e2e/projects.spec.js": {
-      "uses": 3,
-      "why": "pending",
-      "note": "a zone where it is noon now (zoneAtNoon) and the real clock; to start server and page at a pinned instant (startServer now, pinPage) in AA4"
-    },
-    "test/e2e/reach.spec.js": {
-      "uses": 6,
-      "why": "pending",
-      "note": "a zone where it is noon now (zoneAtNoon) and the real clock; to start server and page at a pinned instant (startServer now, pinPage) in AA4"
-    },
-    "test/e2e/today.spec.js": {
-      "uses": 2,
-      "why": "pending",
-      "note": "a zone where it is noon now (zoneAtNoon) and the real clock; to start server and page at a pinned instant (startServer now, pinPage) in AA4"
-    },
-    "test/e2e/undo.spec.js": {
-      "uses": 2,
-      "why": "pending",
-      "note": "a zone where it is noon now (zoneAtNoon) and the real clock; to start server and page at a pinned instant (startServer now, pinPage) in AA4"
-    },
-    "test/e2e/waiting.spec.js": {
-      "uses": 3,
-      "why": "pending",
-      "note": "a zone where it is noon now (zoneAtNoon) and the real clock; to start server and page at a pinned instant (startServer now, pinPage) in AA4"
+      "why": "pin",
+      "note": "reads the page's clock, pinned by pinPage at TUESDAY_9, to assert the pin itself"
     },
     "test/unit/native-bridge.test.js": {
       "uses": 5,

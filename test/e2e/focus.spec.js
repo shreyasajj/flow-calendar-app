@@ -5,36 +5,39 @@
 // test runs a server of its own on a fresh database. The last pair runs the same build against a
 // server from 6a (E2E_OLD_SERVER_DIR): none of it shows, and the rest still works.
 //
-// The server and the browser run in a zone where it is now between noon and 1 PM, chosen when the
-// suite starts, so today's hours are open and bedtime is far whatever the hour of the run.
+// The server and the browser start at a pinned Monday 12:15 PM UTC (below), so today's hours are open and bedtime is far whatever the hour of the run.
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
-import { connectAndSignIn, openSettings, openTasks, startServer } from './helpers.js';
+import { connectAndSignIn, openSettings, openTasks, pinPage, pinnable, startServer } from './helpers.js';
 
-/** An Etc/GMT zone in which the hour now is 12 (offsets run from -12 to +14 hours). */
-function zoneAtNoon(now = Date.now()) {
-  let offset = 12 - new Date(now).getUTCHours();
-  if (offset < -12) offset += 24;
-  if (offset > 14) offset -= 24;
-  return offset === 0 ? 'UTC' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
-}
-const ZONE = zoneAtNoon();
+// Server and page start at a pinned Monday 12:15 PM in this zone (Phase 14, AA4), the hour this file
+// chose a zone for, whatever the hour of the run; a server too old to be pinned (before Phase 13)
+// runs on the real clock, and so does its page.
+const ZONE = 'UTC';
+const AT = Date.UTC(2030, 0, 7, 12, 15);
 test.use({ timezoneId: ZONE, locale: 'en-US' });
 
 const MIN = 60 * 1000;
 /** Work hours are open now on a weekday, personal hours on a weekend (the defaults). */
-const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(Date.now()));
+const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(AT));
 const category = () => (weekend() ? 'personal' : 'work');
 
 /** A fresh server in that zone, its day started, without the sample tasks a fresh install makes, and one task. */
 async function withTask(request, title = 'Write the report', { shape = true, minutes = 90, ...options } = {}) {
-  const server = await startServer(request, { tz: ZONE, ...options });
+  const pinned = pinnable(options.serverDir);
+  const server = await startServer(request, { tz: ZONE, ...(pinned ? { now: AT } : {}), ...options });
+  server.pinned = pinned;
   for (const t of await server.api('/tasks')) await server.api(`/tasks/${t.id}`, { method: 'DELETE' });
   if (!shape) await server.api('/profile', { method: 'PUT', data: { values: { day_shape: false } } });
   if ((await server.api('/day')).shape.on) await server.api('/day/start', { method: 'POST', data: { source: 'button' } });
   const { task } = await server.api('/tasks', { method: 'POST', data: { title, duration_minutes: minutes, category: category() } });
   return { server, task };
 }
+/** Sign in with the page's clock at the server's pinned instant (when it is pinned). */
+const signIn = async (page, server) => {
+  if (server.pinned) await pinPage(page, AT);
+  await connectAndSignIn(page, server.url);
+};
 const sessionOf = async (server) => (await server.api('/today')).session;
 
 test.describe('Focus sessions, against a server from 6b on', () => {
@@ -47,7 +50,7 @@ test.describe('Focus sessions, against a server from 6b on', () => {
   test('start the recommended task on Today, add thirty minutes, finish it, and take the finish back', async ({ page, request }) => {
     let task;
     ({ server, task } = await withTask(request));
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const today = page.locator('section.today');
     await today.getByRole('button', { name: 'Start Write the report' }).click();
     const session = today.locator('.session');
@@ -81,7 +84,7 @@ test.describe('Focus sessions, against a server from 6b on', () => {
     await server.api('/tasks', { method: 'POST', data: {
       title: 'Pay the invoice', duration_minutes: 30, category: category(), earliest_start_ts: session.until, deadline_ts: session.until + 45 * MIN, deadline_kind: 'hard',
     } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const box = page.locator('section.today .session');
     await box.getByRole('button', { name: '+30 min' }).click();
     const refusal = box.locator('.session-refusal');
@@ -99,7 +102,7 @@ test.describe('Focus sessions, against a server from 6b on', () => {
     let task;
     ({ server, task } = await withTask(request));
     await server.api('/focus/start', { method: 'POST', data: { task_id: task.id } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const today = page.locator('section.today');
     const box = today.locator('.session');
     await box.getByRole('button', { name: 'Pause' }).click();
@@ -123,7 +126,7 @@ test.describe('Focus sessions, against a server from 6b on', () => {
     let task;
     ({ server, task } = await withTask(request));
     const before = (await server.api('/schedule')).blocks.map((b) => [b.id, b.task_id, b.start_ts, b.end_ts]);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await page.locator('section.today').getByRole('button', { name: 'Start Write the report' }).click();
     const line = page.locator('.undo-bar');
     await expect(line).toContainText(/^Started/);
@@ -139,7 +142,7 @@ test.describe('Focus sessions, against a server from 6b on', () => {
     let task;
     ({ server, task } = await withTask(request));
     const { session } = await server.api('/focus/start', { method: 'POST', data: { task_id: task.id } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const box = page.locator('section.today .session');
     await expect(box).toBeVisible();
     // Another device asks for thirty minutes first; this page still shows the until before.
@@ -156,7 +159,7 @@ test.describe('Focus sessions, against a server from 6b on', () => {
     const said = await server.api('/say', { method: 'POST', data: { text: 'give me another hour' } });
     expect(said.spoken).toMatch(/^Done\. You have until /);
     expect((await sessionOf(server)).until).toBe(session.until + 60 * MIN);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const today = page.locator('section.today');
     await expect(today.locator('.session')).toBeVisible();
     await server.api('/day/reset', { method: 'POST', data: {} });
@@ -186,7 +189,7 @@ test.describe('Against a server from 6a', () => {
     test.skip((await server.api('/today')).can?.focus === true, 'E2E_OLD_SERVER_DIR is a server from 6b on');
     expect((await server.api('/today')).can.focus).toBeUndefined();
     expect((await server.fetch('/focus/start', { method: 'POST', data: { task_id: task.id } })).status()).toBe(404);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const today = page.locator('section.today');
     await expect(today.getByRole('heading', { name: 'Today' })).toBeVisible();
     await expect(today.getByText('Plain old task')).toBeVisible();

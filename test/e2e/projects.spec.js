@@ -7,19 +7,22 @@
 // pair runs the same build against a server from 7b (E2E_OLD_SERVER_DIR): none of it shows, and the
 // rest is as before.
 //
-// The server and the browser run in a zone where it is now between noon and 1 PM, chosen when the
-// suite starts, so today's hours are open whatever the hour of the run.
+// The server and the browser start at a pinned Monday 12:15 PM UTC (below), so today's hours are open whatever the hour of the run.
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
-import { connectAndSignIn, openProjects, openTasks, openToday, startServer, zoneAtNoon } from './helpers.js';
+import { connectAndSignIn, openProjects, openTasks, openToday, pinPage, pinnable, startServer } from './helpers.js';
 import { installNativeShell, alarms, tap } from './native-shell.js';
 
-const ZONE = zoneAtNoon();
+// Server and page start at a pinned Monday 12:15 PM in this zone (Phase 14, AA4), the hour this file
+// chose a zone for, whatever the hour of the run; a server too old to be pinned (before Phase 13)
+// runs on the real clock, and so does its page.
+const ZONE = 'UTC';
+const AT = Date.UTC(2030, 0, 7, 12, 15);
 test.use({ timezoneId: ZONE, locale: 'en-US' });
 
 const MIN = 60 * 1000;
 /** Work hours are open now on a weekday, personal hours on a weekend (the defaults). */
-const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(Date.now()));
+const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(AT));
 const category = () => (weekend() ? 'personal' : 'work');
 /**
  * The session's notification as last shown on the phone (session.js SESSION_ID 3): the last one
@@ -37,13 +40,20 @@ const shownSession = (page) => page.evaluate(() => window.__native.log
  * and (`clear`) none of its projects. `shape: false` turns day shape off.
  */
 async function fresh(request, { shape = true, clear = true, ...options } = {}) {
-  const server = await startServer(request, { tz: ZONE, ...options });
+  const pinned = pinnable(options.serverDir);
+  const server = await startServer(request, { tz: ZONE, ...(pinned ? { now: AT } : {}), ...options });
+  server.pinned = pinned;
   for (const t of await server.api('/tasks')) await server.api(`/tasks/${t.id}`, { method: 'DELETE' });
   if (clear) for (const p of await server.api('/projects')) await server.api(`/projects/${p.id}`, { method: 'DELETE' });
   if (!shape) await server.api('/profile', { method: 'PUT', data: { values: { day_shape: false } } });
   if ((await server.api('/day')).shape.on) await server.api('/day/start', { method: 'POST', data: { source: 'button' } });
   return server;
 }
+/** Sign in with the page's clock at the server's pinned instant (when it is pinned). */
+const signIn = async (page, server) => {
+  if (server.pinned) await pinPage(page, AT);
+  await connectAndSignIn(page, server.url);
+};
 
 /** A fresh server with one active project, "Garden shed", and one task of it. */
 async function withProject(request, options = {}) {
@@ -68,7 +78,7 @@ test.describe('Projects and notes, against a server from 8a on', () => {
     ({ server, project, task } = await withProject(request));
     const before = (await blocksOf(server, task.id)).map((b) => [b.start_ts, b.end_ts]);
     expect(before.length).toBeGreaterThan(0);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await expect(page.locator('section.today')).toContainText('Paint the shed');
     await openProjects(page);
     const active = page.getByRole('region', { name: 'Active' });
@@ -95,7 +105,7 @@ test.describe('Projects and notes, against a server from 8a on', () => {
     server = await fresh(request);
     for (const name of ['Garden shed', 'Tax return', 'Choir']) await server.api('/projects', { method: 'POST', data: { name } });
     const plan = (await server.api('/schedule')).blocks;
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await openProjects(page);
     await expect(page.getByRole('region', { name: 'Active' }).locator('.project-count')).toHaveText('3 active · limit 3');
     await page.locator('.projects-view').getByRole('button', { name: 'New project' }).click();
@@ -121,7 +131,7 @@ test.describe('Projects and notes, against a server from 8a on', () => {
     let task;
     ({ server, task } = await withProject(request));
     const words = 'Sanded the north wall. The primer is in the van.';
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const today = page.locator('section.today');
     await today.getByRole('button', { name: 'Start Paint the shed' }).click();
     const box = today.locator('.session');
@@ -149,14 +159,14 @@ test.describe('Projects and notes, against a server from 8a on', () => {
 
   test('an idea in the inbox is kept as a project and nothing is planned', async ({ page, request }) => {
     server = await fresh(request);
-    const now = Date.now();
+    const now = AT;
     server.write((db) => {
       db.prepare("INSERT INTO captures (id, text, source, status, next_attempt_at, created_at, processed_at) VALUES ('c1', ?, 'api', 'processed', ?, ?, ?)")
         .run('A podcast about old maps', now, now, now);
       db.prepare("INSERT INTO capture_items (id, capture_id, position, kind, title, created_at) VALUES ('i1', 'c1', 0, 'idea', 'A podcast about old maps', ?)").run(now);
     });
     const plan = (await server.api('/schedule')).blocks;
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await openTasks(page);
     await page.locator('.tasks-view').getByRole('button', { name: /^Inbox · \d+$/ }).click();
     const item = page.locator('.inbox-panel .inbox-item', { hasText: 'A podcast about old maps' });
@@ -173,7 +183,7 @@ test.describe('Projects and notes, against a server from 8a on', () => {
 
   test('a declined meeting holds no time', async ({ page, request }) => {
     server = await fresh(request, { shape: false });
-    const now = Date.now();
+    const now = AT;
     const meeting = { start_ts: now - 60 * MIN, end_ts: now + 3 * 60 * MIN };
     // As a calendar sync would have kept it: the owner's own answer is DECLINED.
     server.write((db) => db.prepare("INSERT INTO events (id, title, start_ts, end_ts, created_at, own_partstat) VALUES ('e1', 'Budget review', ?, ?, ?, 'DECLINED')")
@@ -182,7 +192,7 @@ test.describe('Projects and notes, against a server from 8a on', () => {
     const blocks = await blocksOf(server, task.id);
     expect(blocks.some((b) => b.start_ts < meeting.end_ts && b.end_ts > meeting.start_ts)).toBe(true);
     expect((await server.api('/status')).plan.events_not_held).toBe(1);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await expect(page.locator('section.today')).toContainText('Write the report');
   });
 
@@ -192,7 +202,7 @@ test.describe('Projects and notes, against a server from 8a on', () => {
     ({ server, task } = await withProject(request));
     await installNativeShell(page);
     await server.api('/focus/start', { method: 'POST', data: { task_id: task.id } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const session = () => shownSession(page);
     await expect.poll(async () => [(await session())?.actionTypeId, (await session())?.body]).toEqual(['FLOW_SESSION', 'Focus session']);
     const box = page.locator('section.today .session');
@@ -227,7 +237,7 @@ test.describe('Against a server from 7b', () => {
     expect(today.projects).toBeUndefined();
     const [project] = await server.api('/projects');
     const { task } = await server.api('/tasks', { method: 'POST', data: { title: 'Plain old task', duration_minutes: 60, category: category(), project_id: project.id } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const todayView = page.locator('section.today');
     await expect(todayView).toContainText('Plain old task');
     // The sidebar lists the projects, and a row opens its form, as before.

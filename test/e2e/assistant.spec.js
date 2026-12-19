@@ -5,26 +5,36 @@
 // says so: no model is called. Each test runs a server of its own on a fresh database. The last pair
 // runs the same build against a server from 8b (E2E_OLD_SERVER_DIR): none of it shows.
 //
-// The server and the browser run in a zone where it is now between noon and 1 PM.
+// The server and the browser start at a pinned Monday 9:00 UTC (below).
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
-import { askFlow, connectAndSignIn, openRemembered, openTasks, startServer, zoneAtNoon } from './helpers.js';
+import { askFlow, connectAndSignIn, openRemembered, openTasks, pinPage, pinnable, startServer } from './helpers.js';
 
-const ZONE = zoneAtNoon();
+// Server and page start at a pinned Monday 9:00 in this zone, whatever the hour of the run (Phase 14,
+// AA4); a server too old to be pinned (before Phase 13) runs on the real clock, and so does its page.
+const ZONE = 'UTC';
+const AT = Date.UTC(2030, 0, 7, 9, 0);
 test.use({ timezoneId: ZONE, locale: 'en-US' });
 
 /** Work hours are open now on a weekday, personal hours on a weekend (the defaults). */
-const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(Date.now()));
+const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(AT));
 const category = () => (weekend() ? 'personal' : 'work');
 
 /** A fresh server in that zone, its day started, with none of the sample tasks or projects a fresh install makes. */
 async function fresh(request, options = {}) {
-  const server = await startServer(request, { tz: ZONE, ...options });
+  const pinned = pinnable(options.serverDir);
+  const server = await startServer(request, { tz: ZONE, ...(pinned ? { now: AT } : {}), ...options });
+  server.pinned = pinned;
   for (const t of await server.api('/tasks')) await server.api(`/tasks/${t.id}`, { method: 'DELETE' });
   for (const p of await server.api('/projects')) await server.api(`/projects/${p.id}`, { method: 'DELETE' });
   if ((await server.api('/day')).shape.on) await server.api('/day/start', { method: 'POST', data: { source: 'button' } });
   return server;
 }
+/** Sign in with the page's clock at the server's pinned instant (when it is pinned). */
+const signIn = async (page, server) => {
+  if (server.pinned) await pinPage(page, AT);
+  await connectAndSignIn(page, server.url);
+};
 const newTask = async (server, title, over = {}) => (await server.api('/tasks', { method: 'POST', data: { title, duration_minutes: 60, category: category(), ...over } })).task;
 const taskOf = async (server, id) => (await server.api('/tasks')).find((t) => t.id === id);
 
@@ -58,7 +68,7 @@ test.describe('The dialog by rule, "that", a question, and Remembered, against a
   test('"what should I do now" typed in the dialog is answered at once, and "move that to tomorrow" moves that task; Undo brings it back', async ({ page, request }) => {
     server = await fresh(request);
     const task = await newTask(server, 'Write the report');
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const asked = requestsOf(page, server);
     const dialog = await askFlow(page, 'what should I do now');
     await expect(dialog.locator('.chat-msg.assistant').first()).toContainText('Write the report');
@@ -77,7 +87,7 @@ test.describe('The dialog by rule, "that", a question, and Remembered, against a
     server = await fresh(request);
     await newTask(server, 'Book flights');
     const second = await newTask(server, 'Book flights');
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const dialog = await askFlow(page, 'start working on book flights');
     await expect(dialog.locator('.chat-msg.assistant').first()).toContainText('Which one: ‘Book flights’ (made first) or ‘Book flights’ (made second)?');
     expect((await server.api('/today')).session).toBeNull();
@@ -91,7 +101,7 @@ test.describe('The dialog by rule, "that", a question, and Remembered, against a
 
   test('"remember that the stopcock is under the sink": it is in Remembered, found by "stopcock", deleted, undone, forgotten', async ({ page, request }) => {
     server = await fresh(request);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const dialog = await askFlow(page, 'remember that the stopcock is under the sink');
     await expect(dialog.locator('.chat-msg.assistant').first()).toHaveText(/^Remembered\./);
     await expect.poll(async () => (await server.api('/memories')).memories.map((m) => m.text)).toEqual(['the stopcock is under the sink']);
@@ -120,7 +130,7 @@ test.describe('The dialog by rule, "that", a question, and Remembered, against a
 
   test('text shared into Flow is remembered in one tap', async ({ page, request }) => {
     server = await fresh(request);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const text = 'The tide tables are on page 4 of the harbour guide.';
     await page.goto(`/?text=${encodeURIComponent(text)}`);
     const dialog = page.locator('.voice-modal');
@@ -135,7 +145,7 @@ test.describe('The dialog by rule, "that", a question, and Remembered, against a
 
   test('offline: "remember that …" is kept on the device and is a memory after the phone is back', async ({ page, request }) => {
     server = await fresh(request);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const down = (route) => route.abort('internetdisconnected');
     for (const p of ['say', 'ai/assist', 'capture']) await page.route(`${server.url}/api/${p}`, down);
     await askFlow(page, 'remember that the spare key is in the shed');
@@ -153,7 +163,7 @@ test.describe('The dialog by rule, "that", a question, and Remembered, against a
   test('a new project from the task form at the limit asks, and is kept as an idea', async ({ page, request }) => {
     server = await fresh(request);
     await atTheLimit(server);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await draftWithProject(page, server, 'Q3 Sprint');
     await askFlow(page, 'sprint review for the third quarter');
     const form = page.locator('.modal', { has: page.getByRole('heading', { name: 'Review AI task' }) });
@@ -188,7 +198,7 @@ test.describe('Against a server from 8b', () => {
     expect([today.can.assistant, today.can.memory]).toEqual([undefined, undefined]);
     expect((await server.fetch('/memories')).status()).toBe(404);
     await atTheLimit(server);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const asked = requestsOf(page, server);
     // The dialog: straight to the model path (no model answers here: the words are kept, as before).
     await askFlow(page, 'what should I do now');

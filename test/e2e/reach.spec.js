@@ -8,22 +8,22 @@
 // Today. Then the same build against a server from 7a (E2E_OLD_SERVER_DIR): no fold, no brief, and
 // the rest as before.
 //
-// The server and the browser run in a zone where it is now between noon and 1 PM, so no night holds
-// what the tick says, whatever the hour of the run. Desktop only: nothing here differs on a phone's
+// The server and the browser start at a pinned Monday 12:15 PM UTC (below), so no night holds what
+// the tick says, whatever the hour of the run. Desktop only: nothing here differs on a phone's
 // screen, and the phone's alarms are the native stand-in's.
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { E2E, connectAndSignIn, openSettings, startServer } from './helpers.js';
+import { E2E, connectAndSignIn, openSettings, pinPage, pinnable, startServer } from './helpers.js';
 import { installNativeShell, alarms } from './native-shell.js';
 
-function zoneAtNoon(now = Date.now()) {
-  let offset = 12 - new Date(now).getUTCHours();
-  if (offset < -12) offset += 24;
-  if (offset > 14) offset -= 24;
-  return offset === 0 ? 'UTC' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
-}
-const ZONE = zoneAtNoon();
+// Server and page start at a pinned Monday 12:15 PM UTC (Phase 14, AA4), the hour this file chose a
+// zone for, whatever the hour of the run. The server's clock runs on from there at the real pace, and
+// serverNow() is that clock read here (the pin plus the time passed since the server was started).
+const ZONE = 'UTC';
+const NOON = Date.UTC(2030, 0, 7, 12, 15);
+let origin = performance.now();
+const serverNow = () => NOON + Math.round(performance.now() - origin);
 test.use({ timezoneId: ZONE, locale: 'en-US' });
 test.skip(({ isMobile }) => isMobile, 'desktop only');
 
@@ -34,10 +34,18 @@ const HA_TOKEN = 'test-token';
 const fakeHomeAssistant = async (options) => (await import(pathToFileURL(path.join(E2E.serverDir, 'server/test/support/fakes.js')).href)).fakeHomeAssistant(options);
 
 async function fresh(request, { tick = '300', ...options } = {}) {
-  const server = await startServer(request, { tz: ZONE, env: { TICK_MS: tick }, ...options });
+  const pinned = pinnable(options.serverDir);
+  origin = performance.now();
+  const server = await startServer(request, { tz: ZONE, env: { TICK_MS: tick }, ...(pinned ? { now: NOON } : {}), ...options });
+  server.pinned = pinned;
   for (const t of await server.api('/tasks')) await server.api(`/tasks/${t.id}`, { method: 'DELETE' });
   return server;
 }
+/** Sign in with the page's clock at the server's (when it is pinned). */
+const signIn = async (page, server) => {
+  if (server.pinned) await pinPage(page, serverNow());
+  await connectAndSignIn(page, server.url);
+};
 const fold = (page) => page.locator('section', { has: page.getByRole('heading', { name: 'When Flow is closed' }) });
 const line = (page) => page.getByRole('region', { name: 'Flow says' });
 const toast = (page) => page.locator('.toast');
@@ -63,7 +71,7 @@ test.describe('When Flow is closed, against a server from 7b', () => {
   test('from empty to working: the address and a token, the phone found, a test whose button comes back, then the switch', async ({ page, request }) => {
     server = await fresh(request);
     ha = await fakeHomeAssistant({ token: HA_TOKEN });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await openSettings(page);
     const f = fold(page);
     await expect(f.getByRole('status').first()).toHaveText('Home Assistant: Not set up.');
@@ -100,7 +108,7 @@ test.describe('When Flow is closed, against a server from 7b', () => {
   test('a refused token and an address that does not answer are said in words', async ({ page, request }) => {
     server = await fresh(request);
     ha = await fakeHomeAssistant({ token: HA_TOKEN });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await openSettings(page);
     const f = fold(page);
     await f.getByLabel("Home Assistant's address").fill(ha.url);
@@ -128,7 +136,7 @@ test.describe('When Flow is closed, against a server from 7b', () => {
     ha = await fakeHomeAssistant({ token: HA_TOKEN });
     await server.api('/profile', { method: 'PUT', data: { values: { 'nudge.lead_minutes': 10 } } });
     await connected(server, ha);
-    const start = Date.now() + 6 * MIN;
+    const start = serverNow() + 6 * MIN;
     const { event } = await server.api('/events', { method: 'POST', data: { title: 'Standup', start_ts: start, end_ts: start + 15 * MIN } });
     const sent = (tag) => ha.notifications.filter((n) => n.data?.tag === tag);
     let tag;
@@ -137,7 +145,7 @@ test.describe('When Flow is closed, against a server from 7b', () => {
       return tag ?? null;
     }, { timeout: 20000 }).not.toBeNull();
     expect(ha.shown.get(tag).message).toContain('Standup');
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await expect(line(page)).toContainText('‘Standup’');
     await line(page).getByRole('button', { name: 'OK' }).click();
     await expect(toast(page)).toHaveText('OK.');
@@ -153,14 +161,14 @@ test.describe('When Flow is closed, against a server from 7b', () => {
     ha = await fakeHomeAssistant({ token: HA_TOKEN });
     await expect.poll(() => server.write((db) => db.prepare("SELECT value FROM kv WHERE key = 'nudges_armed_at'").get()?.value ?? null), { timeout: 15000 }).not.toBeNull();
     server.write((db) => db.prepare('DELETE FROM nudges').run());
-    const { task } = await server.api('/tasks', { method: 'POST', data: { title: 'Write the report', duration_minutes: 60, deadline_ts: Date.now() + 30 * H, deadline_kind: 'hard' } });
-    const due = Date.now() + 30 * MIN;
+    const { task } = await server.api('/tasks', { method: 'POST', data: { title: 'Write the report', duration_minutes: 60, deadline_ts: serverNow() + 30 * H, deadline_kind: 'hard' } });
+    const due = serverNow() + 30 * MIN;
     server.write((db) => db.prepare(`INSERT INTO nudges (id, key, kind, subject_type, subject_id, level, due_at, expires_at, title, body, detail, reason, status, quiet, created_at, updated_at)
       VALUES ('p1', 'e2e:p1', 'last_call', 'task', ?, 3, ?, ?, 'The last moment to start', 'b', 'd', ?, 'pending', 0, 1, 1)`)
-      .run(task.id, due, due + 15 * H, JSON.stringify([{ term: 'latest_start', at: due + 15 * MIN }, { term: 'deadline', deadline_ts: Date.now() + 30 * H, deadline_kind: 'hard' }])));
+      .run(task.id, due, due + 15 * H, JSON.stringify([{ term: 'latest_start', at: due + 15 * MIN }, { term: 'deadline', deadline_ts: serverNow() + 30 * H, deadline_kind: 'hard' }])));
     await connected(server, ha);
     await installNativeShell(page);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     // The page read alarms: false: it sets none and tells the server it holds none.
     await expect.poll(async () => (await server.api('/nudges/channel')).phones.reporting, { timeout: 15000 }).toBe(1);
     expect((await alarms(page)).filter((a) => a.extra?.kind === 'nudge')).toEqual([]);
@@ -177,9 +185,9 @@ test.describe('When Flow is closed, against a server from 7b', () => {
 
   test('the day in brief on Today: the server\'s words, read when asked', async ({ page, request }) => {
     server = await fresh(request);
-    const start = Date.now() + 3 * H;
+    const start = serverNow() + 3 * H;
     await server.api('/events', { method: 'POST', data: { title: 'Dentist', start_ts: start, end_ts: start + H } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const link = page.locator('section.today').getByRole('button', { name: /^(Today in brief|The day in review)$/ });
     await expect(link).toBeVisible();
     const kind = (await link.textContent()) === 'Today in brief' ? 'morning' : 'evening';
@@ -209,7 +217,7 @@ test.describe('Against a server from 7a', () => {
     test.skip(today.can?.nudges !== true || (await server.fetch('/nudges/channel')).status() !== 404, 'E2E_OLD_SERVER_DIR is not a server from 7a');
     expect(today.can.brief).toBeUndefined();
     await server.api('/tasks', { method: 'POST', data: { title: 'Plain old task', duration_minutes: 60 } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await expect(page.locator('section.today')).toContainText('Plain old task');
     await expect(page.getByRole('button', { name: /^(Today in brief|The day in review)$/ })).toHaveCount(0);
     await openSettings(page);

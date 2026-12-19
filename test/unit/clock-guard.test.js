@@ -12,7 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '../..');
 const LIST = path.join(here, 'fixtures', 'clock-allowlist.json');
 /** Files of test/ still `pending`: only ever lowered. */
-const PENDING_APP = 14;
+const PENDING_APP = 2;
 const WHY = new Set(['window', 'pin', 'pending']);
 // Spelt in two parts, so this file's own examples are not uses of the clock.
 const D = 'Date';

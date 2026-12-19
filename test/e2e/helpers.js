@@ -84,14 +84,6 @@ export async function openTaskForm(page, title) {
   return form;
 }
 
-/** An Etc/GMT zone in which the hour now is 12 (offsets run from -12 to +14 hours). */
-export function zoneAtNoon(now = Date.now()) {
-  let offset = 12 - new Date(now).getUTCHours();
-  if (offset < -12) offset += 24;
-  if (offset > 14) offset -= 24;
-  return offset === 0 ? 'UTC' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
-}
-
 /**
  * Open the calendar, from the sidebar on a desktop or the bottom navigation on a phone. A server from
  * P5 on opens on Today; an older one on the calendar.
@@ -196,6 +188,9 @@ export async function startServer(request, { serverDir = E2E.serverDir, upgraded
   };
   return { url, dataDir, api: call, fetch: fetchApi, write, stop };
 }
+
+/** Whether a checkout of the server can start at a pinned instant (its test preload, from Phase 13 on). */
+export const pinnable = (serverDir = E2E.serverDir) => fs.existsSync(path.join(serverDir, 'server/test/support/pinned-clock.mjs'));
 
 /**
  * The page's clock at `now` (ms), running on from there, installed before the first navigation: a

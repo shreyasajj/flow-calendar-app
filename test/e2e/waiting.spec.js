@@ -7,27 +7,38 @@
 // holds at any hour (a block is asserted only where the horizon must hold one). The last pair runs
 // the same build against a server from 8a (E2E_OLD_SERVER_DIR): none of it shows.
 //
-// The server and the browser run in a zone where it is now between noon and 1 PM.
+// The server and the browser start at a pinned Monday 12:15 PM UTC (below).
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
-import { connectAndSignIn, openProjects, openTaskForm, openTasks, openToday, startServer, taskRow, zoneAtNoon } from './helpers.js';
+import { connectAndSignIn, openProjects, openTaskForm, openTasks, openToday, pinPage, pinnable, startServer, taskRow } from './helpers.js';
 
-const ZONE = zoneAtNoon();
+// Server and page start at a pinned Monday 12:15 PM in this zone (Phase 14, AA4), the hour this file
+// chose a zone for, whatever the hour of the run; a server too old to be pinned (before Phase 13)
+// runs on the real clock, and so does its page.
+const ZONE = 'UTC';
+const AT = Date.UTC(2030, 0, 7, 12, 15);
 test.use({ timezoneId: ZONE, locale: 'en-US' });
 
 const DAY = 24 * 60 * 60 * 1000;
 /** Work hours are open now on a weekday, personal hours on a weekend (the defaults). */
-const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(Date.now()));
+const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(AT));
 const category = () => (weekend() ? 'personal' : 'work');
 
 /** A fresh server in that zone, its day started, with none of the sample tasks or projects a fresh install makes. */
 async function fresh(request, options = {}) {
-  const server = await startServer(request, { tz: ZONE, ...options });
+  const pinned = pinnable(options.serverDir);
+  const server = await startServer(request, { tz: ZONE, ...(pinned ? { now: AT } : {}), ...options });
+  server.pinned = pinned;
   for (const t of await server.api('/tasks')) await server.api(`/tasks/${t.id}`, { method: 'DELETE' });
   for (const p of await server.api('/projects')) await server.api(`/projects/${p.id}`, { method: 'DELETE' });
   if ((await server.api('/day')).shape.on) await server.api('/day/start', { method: 'POST', data: { source: 'button' } });
   return server;
 }
+/** Sign in with the page's clock at the server's pinned instant (when it is pinned). */
+const signIn = async (page, server) => {
+  if (server.pinned) await pinPage(page, AT);
+  await connectAndSignIn(page, server.url);
+};
 const newTask = async (server, title, over = {}) => (await server.api('/tasks', { method: 'POST', data: { title, duration_minutes: 60, category: category(), ...over } })).task;
 const taskOf = async (server, id) => (await server.api('/tasks')).find((t) => t.id === id);
 const blocksOf = async (server, taskId) => (await server.api('/schedule')).blocks.filter((b) => b.task_id === taskId);
@@ -44,7 +55,7 @@ test.describe('Waiting and the question, against a server from 8b on', () => {
   test('mark a task as waiting: its row says why and the server says not planned; It\'s here: the reason is gone; undo: it waits again', async ({ page, request }) => {
     server = await fresh(request);
     const task = await newTask(server, 'Send the invoice');
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const shownOnToday = (await page.locator('section.today').textContent()).includes('Send the invoice');
     const form = await openTaskForm(page, 'Send the invoice');
     await form.getByText('More', { exact: true }).click();
@@ -86,7 +97,7 @@ test.describe('Waiting and the question, against a server from 8b on', () => {
     const review = await newTask(server, 'Review the letter', { after_task_id: draft.id });
     expect((await taskOf(server, review.id)).waiting).toMatchObject({ on: null, after: { id: draft.id, title: 'Draft the letter' } });
     expect(await blocksOf(server, review.id)).toEqual([]);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await openTasks(page);
     const row = taskRow(page, 'Review the letter');
     await expect(row.locator('.waiting-hint')).toHaveText('After “Draft the letter”');
@@ -101,7 +112,7 @@ test.describe('Waiting and the question, against a server from 8b on', () => {
 
   test('"Am I forgetting anything?" with a thought the extractor has not sorted says it cannot be sure', async ({ page, request }) => {
     server = await fresh(request);
-    const now = Date.now();
+    const now = AT;
     // As a capture waiting for the extractor is kept: stored, not processed.
     server.write((db) => db.prepare("INSERT INTO captures (id, text, source, status, next_attempt_at, created_at) VALUES ('c1', ?, 'api', 'pending', ?, ?)")
       .run('call the plumber about the boiler', now + DAY, now));
@@ -109,7 +120,7 @@ test.describe('Waiting and the question, against a server from 8b on', () => {
     expect(answer.complete).toBe(false);
     expect(answer.unknowns).toContainEqual({ type: 'captures_pending', count: 1 });
     expect(answer.said).toMatch(/^I cannot be sure: 1 thought is not sorted/);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const today = page.locator('section.today');
     const link = today.getByRole('button', { name: 'Am I forgetting anything?' });
     await link.click();
@@ -124,7 +135,7 @@ test.describe('Waiting and the question, against a server from 8b on', () => {
     server = await fresh(request);
     const project = await server.api('/projects', { method: 'POST', data: { name: 'Garden shed' } });
     expect((await server.api('/projects')).find((p) => p.id === project.id).marks.map((m) => m.said)).toEqual(['No next step.']);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await openProjects(page);
     const row = page.getByRole('region', { name: 'Active' }).locator('.project-item', { hasText: 'Garden shed' });
     await expect(row.locator('.project-marks')).toHaveText('No next step.');
@@ -134,8 +145,8 @@ test.describe('Waiting and the question, against a server from 8b on', () => {
     server = await fresh(request);
     const draft = await newTask(server, 'Draft the letter');
     const task = await newTask(server, 'Post the letter');
-    const ask = localInput(Date.now() + 3 * DAY).replace(/T.*$/, 'T10:00');
-    await connectAndSignIn(page, server.url);
+    const ask = localInput(AT + 3 * DAY).replace(/T.*$/, 'T10:00');
+    await signIn(page, server);
     let form = await openTaskForm(page, 'Post the letter');
     await form.getByText('More', { exact: true }).click();
     await form.getByLabel('Waiting on').fill('The printer');
@@ -175,7 +186,7 @@ test.describe('Against a server from 8a', () => {
     expect((await server.fetch('/open-loops')).status()).toBe(404);
     await server.api('/projects', { method: 'POST', data: { name: 'Garden shed' } });
     const task = await newTask(server, 'Plain old task');
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const todayView = page.locator('section.today');
     await expect(todayView).toContainText('Plain old task');
     await expect(todayView.getByRole('button', { name: 'Am I forgetting anything?' })).toHaveCount(0);

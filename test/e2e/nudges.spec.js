@@ -8,39 +8,48 @@
 // will say, and a tap on one that no longer applies. The last pair runs the same build against a
 // server from 6b (E2E_OLD_SERVER_DIR): none of it shows, and the reminders are as before.
 //
-// The server and the browser run in a zone where it is now between noon and 1 PM, so no night holds
-// what the tick says, whatever the hour of the run.
+// The server and the browser start at a pinned Monday 12:15 PM UTC (below), so no night holds what
+// the tick says, whatever the hour of the run.
 import { test, expect } from '@playwright/test';
+import fs from 'node:fs';
 import path from 'node:path';
-import { connectAndSignIn, openSettings, pinPage, startServer } from './helpers.js';
+import { connectAndSignIn, openSettings, pinPage, pinnable, startServer } from './helpers.js';
 import { installNativeShell, alarms, tap } from './native-shell.js';
 
-function zoneAtNoon(now = Date.now()) {
-  let offset = 12 - new Date(now).getUTCHours();
-  if (offset < -12) offset += 24;
-  if (offset > 14) offset -= 24;
-  return offset === 0 ? 'UTC' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
-}
-const ZONE = zoneAtNoon();
+// Server and page start at a pinned Monday 12:15 PM UTC (Phase 14, AA4), the hour this file chose a
+// zone for, whatever the hour of the run. The server's clock runs on from there at the real pace, and
+// serverNow() is that clock read here (the pin plus the time passed since the server was started).
+const ZONE = 'UTC';
+const NOON = Date.UTC(2030, 0, 7, 12, 15);
+let origin = performance.now();
+const serverNow = () => NOON + Math.round(performance.now() - origin);
 test.use({ timezoneId: ZONE, locale: 'en-US' });
 
 const MIN = 60 * 1000;
 const H = 60 * MIN;
-const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(Date.now()));
+const weekend = () => ['Sat', 'Sun'].includes(new Intl.DateTimeFormat('en-US', { timeZone: ZONE, weekday: 'short' }).format(serverNow()));
 const category = () => (weekend() ? 'personal' : 'work');
 
 /** A fresh server in that zone, without the sample tasks a fresh install makes. `tick`: how often its clock passes. */
 async function fresh(request, { tick = '300', ...options } = {}) {
-  const server = await startServer(request, { tz: ZONE, env: { TICK_MS: tick }, ...options });
+  const pinned = pinnable(options.serverDir);
+  origin = performance.now();
+  const server = await startServer(request, { tz: ZONE, env: { TICK_MS: tick }, ...(pinned ? { now: NOON } : {}), ...options });
+  server.pinned = pinned;
   for (const t of await server.api('/tasks')) await server.api(`/tasks/${t.id}`, { method: 'DELETE' });
   return server;
 }
+/** Sign in with the page's clock at the server's (when it is pinned). */
+const signIn = async (page, server) => {
+  if (server.pinned) await pinPage(page, serverNow());
+  await connectAndSignIn(page, server.url);
+};
 const armed = (server) => expect.poll(() => server.write((db) => db.prepare("SELECT value FROM kv WHERE key = 'nudges_armed_at'").get()?.value ?? null), { timeout: 15000 }).not.toBeNull();
 const row = (server, id) => server.write((db) => db.prepare('SELECT * FROM nudges WHERE id = ?').get(id));
 
 /** A nudge written beside the server, as a pass would have written it (said unless `status` says otherwise). */
 function nudge(server, id, fields) {
-  const now = Date.now();
+  const now = serverNow();
   return server.write((db) => {
     const r = {
       id, key: `e2e:${id}`, kind: 'start', subject_type: 'task', subject_id: null, fact: null, level: 1, estimated: 0,
@@ -53,7 +62,7 @@ function nudge(server, id, fields) {
 }
 /** A task with a fixed date, and the terms its nudges carry. */
 async function dated(server, title, { hours = 30, minutes = 60 } = {}) {
-  const deadline = Date.now() + hours * H;
+  const deadline = serverNow() + hours * H;
   const { task } = await server.api('/tasks', { method: 'POST', data: { title, duration_minutes: minutes, category: category(), deadline_ts: deadline, deadline_kind: 'hard' } });
   return { task, deadline, terms: (first) => JSON.stringify([first, { term: 'deadline', deadline_ts: deadline, deadline_kind: 'hard' }]) };
 }
@@ -74,16 +83,17 @@ test.describe('What Flow says, against a server from 7a', () => {
     server = await fresh(request);
     await server.api('/profile', { method: 'PUT', data: { values: { 'nudge.lead_minutes': 10 } } });
     await armed(server);
-    const start = Date.now() + 10 * MIN + 3000;
+    const start = serverNow() + 10 * MIN + 3000;
     const { event } = await server.api('/events', { method: 'POST', data: { title: 'Standup', start_ts: start, end_ts: start + 15 * MIN } });
     await expect.poll(async () => (await server.api('/nudges')).nudges.filter((n) => n.subject?.id === event.id).map((n) => [n.kind, n.status]), { timeout: 20000 }).toEqual([['leave', 'sent']]);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await expect(line(page)).toContainText('‘Standup’ at');
     await line(page).getByRole('button', { name: 'Why?' }).click();
     await expect(line(page).getByRole('status')).toContainText('‘Standup’ starts at');
     await expect(line(page).getByRole('status')).toContainText('Shown in Flow at');
     const other = await browser.newContext({ timezoneId: ZONE, locale: 'en-US' });
     const second = await other.newPage();
+    if (server.pinned) await pinPage(second, serverNow());
     await connectAndSignIn(second, server.url);
     await expect(line(second)).toContainText('‘Standup’ at');
     await line(page).getByRole('button', { name: 'OK' }).click();
@@ -101,7 +111,7 @@ test.describe('What Flow says, against a server from 7a', () => {
     server = await fresh(request);
     await server.api('/profile', { method: 'PUT', data: { values: { 'nudge.lead_minutes': 10 } } });
     await armed(server);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await openSettings(page);
     await page.getByText('What Flow does by itself').click();
     const row_ = page.locator('.autonomy-row', { hasText: 'Speaks up when something needs you' });
@@ -110,7 +120,7 @@ test.describe('What Flow says, against a server from 7a', () => {
     await expect(toast(page)).toHaveText('Flow stays silent until asked');
     await expect(row_.getByRole('checkbox')).not.toBeChecked();
     expect((await server.api('/autonomy')).classes.find((c) => c.class === 'nudge.send').level).toBe('confirm');
-    const start = Date.now() + 10 * MIN + 2000;
+    const start = serverNow() + 10 * MIN + 2000;
     const { event } = await server.api('/events', { method: 'POST', data: { title: 'Standup', start_ts: start, end_ts: start + 15 * MIN } });
     // Long enough for the tick to have said it a few times over, had it been on.
     await page.waitForTimeout(5000);
@@ -130,8 +140,8 @@ test.describe('What Flow says, against a server from 7a', () => {
 
     test('Start on the nudge starts the session and the line is gone', async ({ page }) => {
       const { task, terms } = await dated(server, 'Write the report');
-      nudge(server, 'n1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - MIN, margin_minutes: 30 }) });
-      await connectAndSignIn(page, server.url);
+      nudge(server, 'n1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: serverNow() - MIN, margin_minutes: 30 }) });
+      await signIn(page, server);
       await expect(line(page)).toContainText('Starting now leaves room to spare.');
       await expect(line(page).getByRole('button', { name: 'Start' })).toHaveClass(/primary/);
       await line(page).getByRole('button', { name: 'Start' }).click();
@@ -143,12 +153,13 @@ test.describe('What Flow says, against a server from 7a', () => {
 
     test('Not now says when Flow will speak again, and the line is gone, also in a second window', async ({ page, browser }) => {
       const { task, terms } = await dated(server, 'Write the report');
-      nudge(server, 'n1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - MIN, margin_minutes: 30 }) });
-      nudge(server, 'lc', { kind: 'last_call', subject_id: task.id, status: 'pending', sent_at: null, due_at: Date.now() + 5 * H, expires_at: Date.now() + 5 * H + 15 * MIN, reason: terms({ term: 'latest_start', at: Date.now() + 5 * H + 15 * MIN }) });
-      await connectAndSignIn(page, server.url);
+      nudge(server, 'n1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: serverNow() - MIN, margin_minutes: 30 }) });
+      nudge(server, 'lc', { kind: 'last_call', subject_id: task.id, status: 'pending', sent_at: null, due_at: serverNow() + 5 * H, expires_at: serverNow() + 5 * H + 15 * MIN, reason: terms({ term: 'latest_start', at: serverNow() + 5 * H + 15 * MIN }) });
+      await signIn(page, server);
       const other = await browser.newContext({ timezoneId: ZONE, locale: 'en-US' });
       const second = await other.newPage();
-      await connectAndSignIn(second, server.url);
+      if (server.pinned) await pinPage(second, serverNow());
+    await connectAndSignIn(second, server.url);
       await expect(line(second)).toContainText('Starting now leaves room to spare.');
       await line(page).getByRole('button', { name: 'Not now' }).click();
       await expect(toast(page)).toHaveText(/^OK\. I'll say it once more at \d{1,2}(:\d\d)? (AM|PM), the last moment that keeps .+\.$/);
@@ -162,8 +173,8 @@ test.describe('What Flow says, against a server from 7a', () => {
 
     test('Done marks the task done, with the undo line; Let it slip on a last call leaves one line and the line goes', async ({ page }) => {
       const { task, terms } = await dated(server, 'Write the report');
-      nudge(server, 'n1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - MIN, margin_minutes: 30 }) });
-      await connectAndSignIn(page, server.url);
+      nudge(server, 'n1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: serverNow() - MIN, margin_minutes: 30 }) });
+      await signIn(page, server);
       await line(page).getByRole('button', { name: 'Done' }).click();
       await expect(toast(page)).toHaveText('‘Write the report’ is done.');
       await expect(page.locator('.undo-bar')).toContainText(/marked done · Undo$/);
@@ -171,7 +182,7 @@ test.describe('What Flow says, against a server from 7a', () => {
       const call = await dated(server, 'File the taxes', { hours: 6 });
       nudge(server, 'c1', {
         kind: 'last_call', level: 3, subject_id: call.task.id, fact: String(call.deadline), title: 'The last moment to start',
-        detail: 'Starting ‘File the taxes’ by 3:40 PM keeps today. After that it does not fit.', reason: call.terms({ term: 'latest_start', at: Date.now() + 15 * MIN }),
+        detail: 'Starting ‘File the taxes’ by 3:40 PM keeps today. After that it does not fit.', reason: call.terms({ term: 'latest_start', at: serverNow() + 15 * MIN }),
       });
       await page.reload();
       await expect(line(page)).toContainText('Starting ‘File the taxes’ by');
@@ -186,12 +197,12 @@ test.describe('What Flow says, against a server from 7a', () => {
 
     test('Why on a nudge that was held says where and until when', async ({ page }) => {
       const { task, terms } = await dated(server, 'Write the report');
-      const until = Date.now() - 10 * MIN;
+      const until = serverNow() - 10 * MIN;
       nudge(server, 'h1', {
-        subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - H, margin_minutes: 30 }),
-        held: JSON.stringify([{ why: 'session', from: Date.now() - H, until }]),
+        subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: serverNow() - H, margin_minutes: 30 }),
+        held: JSON.stringify([{ why: 'session', from: serverNow() - H, until }]),
       });
-      await connectAndSignIn(page, server.url);
+      await signIn(page, server);
       await line(page).getByRole('button', { name: 'Why?' }).click();
       const why = line(page).getByRole('status');
       await expect(why).toContainText('‘Write the report’ is due');
@@ -200,9 +211,9 @@ test.describe('What Flow says, against a server from 7a', () => {
 
     test('Flow\'s list: unread, read once opened, its buttons, and Clear', async ({ page }) => {
       const { task, terms } = await dated(server, 'Write the report');
-      nudge(server, 'l1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: Date.now() - MIN, margin_minutes: 30 }), sent_at: Date.now() - 2 * MIN });
-      nudge(server, 'l2', { subject_id: task.id, detail: 'Answered before.', status: 'answered', answer: 'not_now', sent_at: Date.now() - 3 * MIN, read_at: Date.now() });
-      await connectAndSignIn(page, server.url);
+      nudge(server, 'l1', { subject_id: task.id, detail: '‘Write the report’ is due tomorrow. Starting now leaves room to spare.', reason: terms({ term: 'past_recommended_start', at: serverNow() - MIN, margin_minutes: 30 }), sent_at: serverNow() - 2 * MIN });
+      nudge(server, 'l2', { subject_id: task.id, detail: 'Answered before.', status: 'answered', answer: 'not_now', sent_at: serverNow() - 3 * MIN, read_at: serverNow() });
+      await signIn(page, server);
       expect((await server.api('/nudges')).unread).toBe(1);
       await openAlerts(page);
       const panel = page.locator('.notif-panel');
@@ -218,13 +229,13 @@ test.describe('What Flow says, against a server from 7a', () => {
     });
 
     test('Quiet until tonight, and end', async ({ page }) => {
-      await connectAndSignIn(page, server.url);
+      await signIn(page, server);
       await openAlerts(page);
       const panel = page.locator('.notif-panel');
       await panel.getByRole('button', { name: 'Quiet until tonight' }).click();
       await expect(toast(page)).toHaveText(/^Quiet until .+, except when it is time to leave or a fixed date is at stake\.$/);
       await expect(panel).toContainText(/Quiet until .+ · end/);
-      expect((await server.api('/nudges')).quiet_until).toBeGreaterThan(Date.now());
+      expect((await server.api('/nudges')).quiet_until).toBeGreaterThan(serverNow());
       await panel.getByRole('button', { name: 'Close dialog' }).click();
       await expect(line(page)).toContainText(/Quiet until .+ · end/);
       await line(page).getByRole('button', { name: 'end' }).click();
@@ -236,14 +247,14 @@ test.describe('What Flow says, against a server from 7a', () => {
     test('on the phone: one alarm per nudge from what the server will say, none of the page\'s own; a tap on one that no longer applies says so and changes nothing', async ({ page }) => {
       await installNativeShell(page);
       const { task, terms } = await dated(server, 'Write the report');
-      const due = Date.now() + 30 * MIN;
+      const due = serverNow() + 30 * MIN;
       // Each expires well after any night, so the server predicts an alarm for each whatever the hour.
       const late = due + 15 * H;
       nudge(server, 'p1', { kind: 'up_next', subject_id: task.id, status: 'pending', sent_at: null, due_at: due, expires_at: late, title: 'Up next', reason: terms({ term: 'planned_next', start_ts: due + 5 * MIN, end_ts: due + 65 * MIN }) });
       nudge(server, 'p2', { kind: 'last_call', level: 3, subject_id: task.id, status: 'pending', sent_at: null, due_at: due + H, expires_at: late, title: 'The last moment to start', reason: terms({ term: 'latest_start', at: due + H + 15 * MIN }) });
-      nudge(server, 'p3', { kind: 'up_next', subject_id: task.id, status: 'held', why: 'quiet', held_until: due + 2 * H, sent_at: null, due_at: Date.now() - MIN, expires_at: late, title: 'Up next', reason: terms({ term: 'planned_next', start_ts: Date.now() + 4 * MIN, end_ts: Date.now() + H }) });
+      nudge(server, 'p3', { kind: 'up_next', subject_id: task.id, status: 'held', why: 'quiet', held_until: due + 2 * H, sent_at: null, due_at: serverNow() - MIN, expires_at: late, title: 'Up next', reason: terms({ term: 'planned_next', start_ts: serverNow() + 4 * MIN, end_ts: serverNow() + H }) });
       const predicted = Object.fromEntries((await server.api('/nudges/pending')).nudges.map((n) => [n.id, n]));
-      await connectAndSignIn(page, server.url);
+      await signIn(page, server);
       await expect.poll(async () => (await alarms(page)).filter((a) => a.extra?.kind === 'nudge').length).toBe(3);
       const set = await alarms(page);
       const byNudge = Object.fromEntries(set.filter((a) => a.extra?.kind === 'nudge').map((a) => [a.extra.nudgeId, a]));
@@ -321,6 +332,9 @@ test.describe('A last call for the planner\'s moment (server from Phase 13)', ()
   test('the same against the older server: no such call before the quick latest start is near, and the page asks for nothing it lacks', async ({ page, request }) => {
     const oldDir = process.env.E2E_OLD_SERVER_DIR;
     test.skip(!oldDir, 'E2E_OLD_SERVER_DIR is not set: no older server to run against');
+    // A server from Phase 13 on says this last call too (its nudges.js asks the planner once a task's
+    // planned start is SOON_AHEAD_MS away): this pair is for a server from before it, as 12b's 944651f.
+    test.skip(fs.readFileSync(path.join(path.resolve(oldDir), 'server/src/nudges.js'), 'utf8').includes('SOON_AHEAD_MS'), 'E2E_OLD_SERVER_DIR is a server from Phase 13 on: it says this last call too');
     const failed = [];
     page.on('response', (r) => { if (r.url().includes('/api/') && r.status() === 404) failed.push(r.url()); });
     const first = await twoDates(request, { serverDir: path.resolve(oldDir) });
@@ -356,9 +370,9 @@ test.describe('Against a server from 6b', () => {
     expect(today.can.nudges).toBeUndefined();
     expect((await server.fetch('/nudges')).status()).toBe(404);
     await server.api('/tasks', { method: 'POST', data: { title: 'Plain old task', duration_minutes: 60, category: category() } });
-    const start = Date.now() + 2 * H;
+    const start = serverNow() + 2 * H;
     await server.api('/events', { method: 'POST', data: { title: 'Dentist', start_ts: start, end_ts: start + H } });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     await expect(page.locator('section.today')).toContainText('Plain old task');
     await expect(line(page)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Why?' })).toHaveCount(0);

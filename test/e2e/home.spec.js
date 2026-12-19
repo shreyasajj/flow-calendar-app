@@ -4,17 +4,20 @@
 // runs the same build against a server from 9a (E2E_OLD_SERVER_DIR): none of it shows and none of
 // the new routes is asked for.
 //
-// The server and the browser run in a zone where it is now between noon and 1 PM. What day it is
+// The server and the browser start at a pinned Monday 9:00 UTC (below). What day it is
 // and when, the file reads from the server (GET /today), never from this process's clock (review L9).
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
-import { askFlow, connectAndSignIn, openHome, openTasks, openToday, startServer, zoneAtNoon } from './helpers.js';
+import { askFlow, connectAndSignIn, openHome, openTasks, openToday, pinPage, pinnable, startServer } from './helpers.js';
 
-const ZONE = zoneAtNoon();
+// Server and page start at a pinned Monday 9:00 in this zone, whatever the hour of the run (Phase 14,
+// AA4); a server too old to be pinned (before Phase 13) runs on the real clock, and so does its page.
+const ZONE = 'UTC';
+const AT = Date.UTC(2030, 0, 7, 9, 0);
 test.use({ timezoneId: ZONE, locale: 'en-US' });
 const H = 60 * 60 * 1000;
 
-/** The zone's offset from UTC in hours (zoneAtNoon names 'UTC' or 'Etc/GMT∓n', whose sign is reversed). */
+/** The zone's offset from UTC in hours ('UTC', or an 'Etc/GMT∓n' zone, whose sign is reversed). */
 const OFFSET = ZONE === 'UTC' ? 0 : -Number(ZONE.slice('Etc/GMT'.length));
 /** The server's now and day (`day`: YYYY-MM-DD, the owner's day). */
 const serverToday = async (server) => {
@@ -28,12 +31,19 @@ const dayStart = (day) => Date.parse(`${day}T04:00:00Z`) - OFFSET * H;
 
 /** A fresh server in that zone, its day started, with none of the sample tasks or projects a fresh install makes. */
 async function fresh(request, options = {}) {
-  const server = await startServer(request, { tz: ZONE, ...options });
+  const pinned = pinnable(options.serverDir);
+  const server = await startServer(request, { tz: ZONE, ...(pinned ? { now: AT } : {}), ...options });
+  server.pinned = pinned;
   for (const t of await server.api('/tasks')) await server.api(`/tasks/${t.id}`, { method: 'DELETE' });
   for (const p of await server.api('/projects')) await server.api(`/projects/${p.id}`, { method: 'DELETE' });
   if ((await server.api('/day')).shape.on) await server.api('/day/start', { method: 'POST', data: { source: 'button' } });
   return server;
 }
+/** Sign in with the page's clock at the server's pinned instant (when it is pinned). */
+const signIn = async (page, server) => {
+  if (server.pinned) await pinPage(page, AT);
+  await connectAndSignIn(page, server.url);
+};
 const newTask = async (server, title, over = {}) => {
   const { day } = await serverToday(server);
   return (await server.api('/tasks', { method: 'POST', data: { title, duration_minutes: 60, category: categoryOn(day), ...over } })).task;
@@ -67,7 +77,7 @@ test.describe('At home and a tired day, against a server from Phase 10 on', () =
 
   test('the starter list is confirmed once and Today shows the first few', async ({ page, request }) => {
     server = await fresh(request);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     // Nothing about home on Today until an item exists.
     await openToday(page);
     await expect(page.locator('section.today')).not.toContainText('At home');
@@ -89,7 +99,7 @@ test.describe('At home and a tired day, against a server from Phase 10 on', () =
     await newTask(server, 'Write the report');
     await keep(server, [TRASH, DISHES, KITCHEN]);
     const blocks = await blocksOf(server);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const line = page.getByRole('group', { name: 'At home' });
     const before = (await server.api('/today')).upkeep.session.map((x) => `${x.name} · ${x.minutes} min`);
     await expect(line.locator('label')).toHaveText(before);
@@ -108,7 +118,7 @@ test.describe('At home and a tired day, against a server from Phase 10 on', () =
   test('"I cleaned the kitchen and did the laundry" in the dialog records both; its Undo takes both back', async ({ page, request }) => {
     server = await fresh(request);
     await keep(server, [KITCHEN, LAUNDRY]);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const asked = requestsOf(page, server);
     const dialog = await askFlow(page, 'I cleaned the kitchen and did the laundry');
     await expect(dialog.locator('.chat-msg.assistant').first()).toContainText('Kitchen and laundry done.');
@@ -122,7 +132,7 @@ test.describe('At home and a tired day, against a server from Phase 10 on', () =
   test('a chore said while the server was out of reach is recorded at the time it was said', async ({ page, request }) => {
     server = await fresh(request);
     await keep(server, [DISHES]);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const down = (route) => route.abort('internetdisconnected');
     for (const p of ['say', 'ai/assist', 'capture']) await page.route(`${server.url}/api/${p}`, down);
     await askFlow(page, 'the dishes are done');
@@ -147,7 +157,7 @@ test.describe('At home and a tired day, against a server from Phase 10 on', () =
     server = await fresh(request);
     await newTask(server, 'Sort the archive', { duration_minutes: 180, priority: 'high' });
     await newTask(server, 'Pay the invoice', { duration_minutes: 15, priority: 'low' });
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const today = page.locator('section.today');
     const next = today.locator('.today-next .today-action').first();
     const usual = (await server.api('/today')).next_action;
@@ -186,7 +196,7 @@ test.describe('At home and a tired day, against a server from Phase 10 on', () =
     await newTask(server, 'Sort the archive', { duration_minutes: 120 });
     const blocks = await blocksOf(server);
     expect(blocks.length).toBeGreaterThan(0);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const steps = [];
     const same = async (step) => {
       steps.push([step, await blocksOf(server)]);
@@ -231,7 +241,7 @@ test.describe('Against a server from 9a', () => {
     test.skip(today.can?.memory !== true || today.can?.upkeep !== undefined, 'E2E_OLD_SERVER_DIR is not a server from 9a');
     expect([today.can.upkeep, today.can.energy, today.upkeep, today.energy]).toEqual([undefined, undefined, undefined, undefined]);
     expect((await server.fetch('/upkeep')).status()).toBe(404);
-    await connectAndSignIn(page, server.url);
+    await signIn(page, server);
     const asked = requestsOf(page, server);
     await openToday(page);
     const section = page.locator('section.today');
