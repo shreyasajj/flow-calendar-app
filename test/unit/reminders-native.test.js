@@ -1,5 +1,6 @@
 // syncReminders / reminder actions with the Capacitor plugin and the API faked.
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { NOW } from '../clock.js';
 
 const LN = vi.hoisted(() => ({
   checkPermissions: vi.fn(),
@@ -26,11 +27,17 @@ const data = () => ({
 });
 
 beforeEach(() => {
+  // Every test starts at a pinned Monday 9:00 (test/clock.js), whatever the hour of the run.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
   vi.clearAllMocks();
   LN.checkPermissions.mockResolvedValue({ display: 'granted' });
   LN.requestPermissions.mockResolvedValue({ display: 'granted' });
   LN.getPending.mockResolvedValue({ notifications: [] });
   for (const fn of [LN.cancel, LN.schedule, LN.createChannel, LN.registerActionTypes, LN.removeDeliveredNotificationsById]) fn.mockResolvedValue();
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 /** Registers the action listener and returns a function that simulates tapping an action. */
@@ -72,7 +79,7 @@ describe('syncReminders — happy paths', () => {
     // Set a minute earlier, when it was not yet that close.
     vi.useFakeTimers({ now: Date.now() - 60 * 1000, toFake: ['Date'] });
     await syncReminders(soon);
-    vi.useRealTimers();
+    vi.setSystemTime(NOW);
     const set = LN.schedule.mock.calls[0][0].notifications;
     vi.clearAllMocks();
     LN.checkPermissions.mockResolvedValue({ display: 'granted' });
@@ -338,7 +345,8 @@ describe('undo after "Mark done" (a server from 6a on)', () => {
 describe('Start from a reminder, and the session notification (a server from 6b on)', () => {
   const taskNotification = { id: 42, title: 'Up next: Deep work', extra: { flow: true, kind: 'task', taskId: 'a', title: 'Deep work' } };
   const can = { undo: true, reset: true, take: true, focus: true };
-  const session = { id: 's1', task_id: 'a', title: 'Deep work', state: 'running', pause_kind: null, started_at: Date.now(), until: Date.now() + H, paused_at: null, active_minutes: 0, step_minutes: 30, held: true };
+  // Made when the file loads, before a test pins the clock: so at the pinned instant itself.
+  const session = { id: 's1', task_id: 'a', title: 'Deep work', state: 'running', pause_kind: null, started_at: NOW, until: NOW + H, paused_at: null, active_minutes: 0, step_minutes: 30, held: true };
 
   it('Start starts that task and the page reads the plan again; no offer to undo follows', async () => {
     api.post.mockResolvedValue({ session, journal: { id: 'j1', summary: 'Started', undoable: true } });

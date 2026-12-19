@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { NOW } from '../clock.js';
 
 const cap = vi.hoisted(() => ({
   native: true,
@@ -43,6 +44,9 @@ const listener = (mock, event) => mock.mock.calls.find(([name]) => name === even
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
+  // Every test starts at a pinned Monday 9:00 (test/clock.js), whatever the hour of the run.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
   vi.clearAllMocks();
   cap.FlowIntent.getPending.mockResolvedValue(null);
   cap.FlowIntent.addListener.mockResolvedValue({ remove: vi.fn() });
@@ -61,6 +65,7 @@ beforeEach(() => {
   S.stop.mockResolvedValue();
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
   document.body.innerHTML = '';
