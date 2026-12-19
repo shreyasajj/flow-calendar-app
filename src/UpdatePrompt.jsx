@@ -18,7 +18,8 @@ export default function UpdatePrompt() {
     return () => window.removeEventListener('flow:update', onUpdate);
   }, []);
 
-  // Escape closes it, as every dialog of the page closes; the build is not snoozed (that is Later).
+  // A dialog: named, closes with Escape; focus is not moved into it or kept in it. Escape does not
+  // snooze the build (that is Later).
   useEffect(() => {
     if (!prompt) return undefined;
     const onKey = (e) => { if (e.key === 'Escape') setPrompt(null); };

@@ -18,7 +18,8 @@ import { installNativeShell, alarms, tap } from './native-shell.js';
 
 // Server and page start at a pinned Monday 12:15 PM UTC (Phase 14, AA4), the hour this file chose a
 // zone for, whatever the hour of the run. The server's clock runs on from there at the real pace, and
-// serverNow() is that clock read here (the pin plus the time passed since the server was started).
+// serverNow() is that clock read here: the pin plus the time passed since the server was asked to
+// start, so ahead of the server's by its start-up time.
 const ZONE = 'UTC';
 const NOON = Date.UTC(2030, 0, 7, 12, 15);
 let origin = performance.now();
