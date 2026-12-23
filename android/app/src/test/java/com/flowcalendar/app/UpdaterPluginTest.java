@@ -49,7 +49,7 @@ public class UpdaterPluginTest {
     }
 
     private String apkUrl() throws Exception {
-        File f = File.createTempFile("flow", ".apk");
+        File f = Files.createTempFile("flow", ".apk").toFile();
         Files.write(f.toPath(), new byte[] { 1, 2, 3 });
         return f.toURI().toString();
     }

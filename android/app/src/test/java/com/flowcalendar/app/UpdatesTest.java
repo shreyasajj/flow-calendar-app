@@ -38,7 +38,7 @@ public class UpdatesTest {
     }
 
     private File apk(String content) throws Exception {
-        File f = File.createTempFile("flow", ".apk");
+        File f = Files.createTempFile("flow", ".apk").toFile();
         Files.write(f.toPath(), content.getBytes(StandardCharsets.UTF_8));
         return f;
     }
@@ -46,7 +46,7 @@ public class UpdatesTest {
     @Test
     public void downloadsAUrlToAFile() throws Exception {
         File src = apk("new version");
-        File dest = File.createTempFile("dest", ".apk");
+        File dest = Files.createTempFile("dest", ".apk").toFile();
         File out = Updates.download(src.toURI().toString(), dest);
         assertEquals(dest, out);
         assertArrayEquals(Files.readAllBytes(src.toPath()), Files.readAllBytes(dest.toPath()));
