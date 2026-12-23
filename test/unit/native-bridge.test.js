@@ -1,5 +1,8 @@
 // setupNative() and the native speech bridge, with every Capacitor plugin faked.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { NOW } from '../clock.js';
 
 const cap = vi.hoisted(() => ({
   native: true,
@@ -12,7 +15,7 @@ const cap = vi.hoisted(() => ({
     available: vi.fn(), checkPermissions: vi.fn(), requestPermissions: vi.fn(),
     removeAllListeners: vi.fn(), addListener: vi.fn(), start: vi.fn(), stop: vi.fn(),
   },
-  reminders: { syncReminders: vi.fn(), listenForReminderActions: vi.fn() },
+  reminders: { syncReminders: vi.fn(), listenForReminderActions: vi.fn(), cancelReminders: vi.fn() },
   setPlatform: vi.fn(),
 }));
 vi.mock('@capacitor/core', () => ({
@@ -41,6 +44,9 @@ const listener = (mock, event) => mock.mock.calls.find(([name]) => name === even
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
+  // Every test starts at a pinned Monday 9:00 (test/clock.js), whatever the hour of the run.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
   vi.clearAllMocks();
   cap.FlowIntent.getPending.mockResolvedValue(null);
   cap.FlowIntent.addListener.mockResolvedValue({ remove: vi.fn() });
@@ -49,6 +55,7 @@ beforeEach(() => {
   cap.App.getLaunchUrl.mockResolvedValue(undefined);
   cap.oidc.finishAppLogin.mockResolvedValue(false);
   cap.reminders.listenForReminderActions.mockResolvedValue();
+  cap.reminders.cancelReminders.mockResolvedValue();
   S.available.mockResolvedValue({ available: true });
   S.checkPermissions.mockResolvedValue({ speechRecognition: 'granted' });
   S.requestPermissions.mockResolvedValue({ speechRecognition: 'granted' });
@@ -58,6 +65,7 @@ beforeEach(() => {
   S.stop.mockResolvedValue();
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
   document.body.innerHTML = '';
@@ -70,6 +78,26 @@ describe('setupNative', () => {
     expect(cap.setPlatform).not.toHaveBeenCalled();
     expect(cap.FlowIntent.getPending).not.toHaveBeenCalled();
     expect(cap.App.addListener).not.toHaveBeenCalled();
+  });
+
+  it('in the shell the page is told it can navigate (12a: Navigate on Today hands a place to the maps app)', async () => {
+    await start();
+    expect(hooks().navigate).toBe(true);
+  });
+
+  it('in the shell the page is told it is the shell (14: Settings draws no Download my data, a file the WebView has no way to save)', async () => {
+    await start();
+    expect(hooks().shell).toBe(true);
+  });
+
+  it('in a desktop browser the page is not told it is the shell', async () => {
+    await start({ native: false });
+    expect(cap.setPlatform.mock.calls.some(([patch]) => 'shell' in patch)).toBe(false);
+  });
+
+  it('in a desktop browser it is not: the app sets nothing, and the shared page decides from its browser', async () => {
+    await start({ native: false });
+    expect(cap.setPlatform.mock.calls.some(([patch]) => 'navigate' in patch)).toBe(false);
   });
 
   it('Authelia sign-in opens the connected server in the browser', async () => {
@@ -126,10 +154,75 @@ describe('setupNative', () => {
     };
     hooks().onData(data);
     expect(cap.reminders.syncReminders).toHaveBeenCalledWith(data);
-    const { items } = cap.FlowWidget.update.mock.calls[0][0];
+    const { items, day } = cap.FlowWidget.update.mock.calls[0][0];
+    expect(day).toEqual({ can_start: false });
     expect(items).toHaveLength(20);
     expect(items[0]).toEqual({ title: 'Task 0', start: blocks[0].start_ts, end: blocks[0].end_ts, kind: 'task' });
     expect(items.every((it) => Object.keys(it).join() === 'title,start,end,kind')).toBe(true);
+  });
+
+  it('the widget is told whether the day can be started and whether it has been', async () => {
+    await start();
+    const now = Date.now();
+    const today = { day: '2030-01-07', from: now - 4 * H, to: now + 20 * H, started_at: null };
+    const tomorrow = { day: '2030-01-08', from: now + 20 * H, to: now + 44 * H, started_at: null };
+    const dayInfo = (on, started_at = null) => ({ today: '2030-01-07', shape: { on, offer: false }, days: [{ ...today, started_at }, tomorrow] });
+    const data = (day) => ({ tasks: [], schedule: { blocks: [] }, events: [], day });
+
+    hooks().onData(data(dayInfo(true)));
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: true, started: false, day: '2030-01-07', until: today.to });
+    hooks().onData(data(dayInfo(true, now - H)));
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: true, started: true, day: '2030-01-07', until: today.to });
+    hooks().onData(data(dayInfo(false)));
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: false, started: false, day: '2030-01-07', until: today.to });
+  });
+
+  it('the widget is given the glance of Today (a server from P5 on), and null from an older server', async () => {
+    await start();
+    const now = Date.now();
+    const today = {
+      now, day: '2030-01-07', status: 'confirmed', unknowns: [], current: null,
+      next_action: { kind: 'task', task_id: 't1', title: 'Write report', until: now + H, minutes: 60, reason: [], alternatives: [] },
+      freedom: { free: false, context: 'work_hours', until: null, because: { kind: 'work_hours', at: now + 2 * H, firm: true }, caution: [], open_minutes_today: 0, flexible_minutes_today: 0 },
+      next_transition: null, next_commitment: null, obligations: [], overload: null, firm_until: now + 2 * H,
+    };
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], today });
+    const sent = cap.FlowWidget.update.mock.calls.at(-1)[0];
+    expect(Object.keys(sent)).toEqual(['items', 'day', 'today']);
+    expect(sent.today).toMatchObject({ as_of: now, valid_until: now + H, estimated: false, next: { kind: 'task', line: 'Write report', why: null }, commitment: null });
+    // A thought saved on the phone and not sent yet: the server cannot know of it.
+    localStorage.setItem('flow_capture_queue', JSON.stringify([{ key: 'k1', text: 'call mum', source: 'voice' }]));
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], today });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].today.estimated).toBe(true);
+    localStorage.removeItem('flow_capture_queue');
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], today: null });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].today).toBeNull();
+  });
+
+  it('the widget is given both fields of Phase 10: the home line in free time, and a tired day as a flag', async () => {
+    await start();
+    const now = Date.now();
+    const today = {
+      now, day: '2030-01-07', status: 'confirmed', unknowns: [], current: null,
+      next_action: { kind: 'free', title: null, until: now + H, minutes: null, reason: [{ term: 'time_is_yours', until: now + H }], alternatives: [] },
+      freedom: { free: true, context: 'own_time', until: now + H, because: null, caution: [], open_minutes_today: 60, flexible_minutes_today: 0 },
+      next_transition: null, next_commitment: null, obligations: [], overload: null, firm_until: now,
+      upkeep: { budget_minutes: 25, done_minutes: 0, session: [{ id: 'u1', name: 'Kitchen', minutes: 10 }], session_minutes: 10, past: [], more_due: 0, done_today: [] },
+      energy: { low: true, since: now - H, until: now + 10 * H },
+    };
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], today });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].today).toMatchObject({ home: { line: 'At home: kitchen · 10 min' }, easy: true });
+  });
+
+  it('an older server tells it the day cannot be started', async () => {
+    await start();
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], day: null });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: false });
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [] });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: false });
+    // A day list without today (it should not happen) cannot be started either.
+    hooks().onData({ tasks: [], schedule: { blocks: [] }, events: [], day: { today: '2030-01-07', shape: { on: true }, days: [] } });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].day).toEqual({ can_start: false });
   });
 
   it('widget errors are swallowed', async () => {
@@ -163,6 +256,126 @@ describe('setupNative', () => {
     cap.FlowIntent.getPending.mockResolvedValue({ modal: 'task' });
     await start();
     expect(window.location.search).toBe('?new=task');
+  });
+
+  it('a start-day launch becomes the start-day action, marked as the app\'s own launch', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'start-day' });
+    await start();
+    expect(window.location.search).toBe('?action=start-day');
+    expect(cap.setPlatform).toHaveBeenCalledWith({ launch: 'start-day' });
+  });
+
+  it('in the browser, the PWA shortcut to start the day is the app\'s own launch; nothing else is', async () => {
+    window.history.replaceState(null, '', '/?action=start-day');
+    await start({ native: false });
+    expect(cap.setPlatform).toHaveBeenCalledWith({ launch: 'start-day' });
+    vi.clearAllMocks();
+    window.history.replaceState(null, '', '/?new=task');
+    await start({ native: false });
+    expect(cap.setPlatform).not.toHaveBeenCalled();
+  });
+
+  it('a reset launch marks itself for the page, as start-day does (6a)', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'reset-day' });
+    await start();
+    expect(window.location.search).toBe('?action=reset-day');
+    expect(cap.setPlatform).toHaveBeenCalledWith({ launch: 'reset-day' });
+  });
+
+  it('the PWA "Reset my day" shortcut marks itself the same way; an unknown launch is still ignored', async () => {
+    const manifest = JSON.parse(fs.readFileSync(path.resolve('public/manifest.webmanifest'), 'utf8'));
+    const shortcut = manifest.shortcuts.find((s) => s.name === 'Reset my day');
+    expect(shortcut.url).toBe('/?action=reset-day');
+    window.history.replaceState(null, '', shortcut.url);
+    await start({ native: false });
+    expect(cap.setPlatform).toHaveBeenCalledWith({ launch: 'reset-day' });
+    vi.clearAllMocks();
+    window.history.replaceState(null, '', '/?action=wipe-everything');
+    await start({ native: false });
+    expect(cap.setPlatform).not.toHaveBeenCalled();
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'wipe-everything' });
+    window.history.replaceState(null, '', '/');
+    await start();
+    expect(window.location.search).toBe('');
+    expect(cap.setPlatform).not.toHaveBeenCalledWith({ launch: 'wipe-everything' });
+  });
+
+  it('a reset request while running reaches the page as flow:open', async () => {
+    await start();
+    const onOpen = listener(cap.FlowIntent.addListener, 'open');
+    const seen = [];
+    const record = (e) => seen.push(e.detail);
+    window.addEventListener('flow:open', record);
+    onOpen({ modal: 'reset-day' });
+    window.removeEventListener('flow:open', record);
+    expect(seen).toEqual([{ modal: 'reset-day' }]);
+  });
+
+  it('a start-day request while running reaches the page as flow:open', async () => {
+    await start();
+    const onOpen = listener(cap.FlowIntent.addListener, 'open');
+    const seen = [];
+    const record = (e) => seen.push(e.detail);
+    window.addEventListener('flow:open', record);
+    onOpen({ modal: 'start-day' });
+    window.removeEventListener('flow:open', record);
+    expect(seen).toEqual([{ modal: 'start-day' }]);
+  });
+
+  it('a "What now?" launch opens Today; while running it reaches the page as a view, not a dialog', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'today' });
+    await start();
+    expect(window.location.search).toBe('?view=today');
+    expect(cap.setPlatform).not.toHaveBeenCalledWith({ launch: 'today' });
+    const onOpen = listener(cap.FlowIntent.addListener, 'open');
+    const seen = [];
+    const record = (e) => seen.push(e.detail);
+    window.addEventListener('flow:open', record);
+    onOpen({ modal: 'today' });
+    onOpen({ modal: 'task' });
+    onOpen({});
+    window.removeEventListener('flow:open', record);
+    expect(seen).toEqual([{ view: 'today' }, { modal: 'task' }]);
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('a request to remember opens the page\'s remember link at launch, and reaches the running page as flow:open (9a)', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'remember' });
+    await start();
+    // The page opens Remembered against a server with memory, and the dialog against an older one.
+    expect(window.location.search).toBe('?do=remember');
+    expect(cap.setPlatform).not.toHaveBeenCalledWith({ launch: 'remember' });
+    const onOpen = listener(cap.FlowIntent.addListener, 'open');
+    const seen = [];
+    const record = (e) => seen.push(e.detail);
+    window.addEventListener('flow:open', record);
+    onOpen({ modal: 'remember' });
+    window.removeEventListener('flow:open', record);
+    expect(seen).toEqual([{ modal: 'remember' }]);
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('a launch naming week opens the page\'s week link, and reaches the running page as flow:open (Phase 11)', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'week' });
+    await start();
+    // The page opens Today with the last seven days read on a server with can.week, and Flow as it would open on an older one.
+    expect(window.location.search).toBe('?do=week');
+    expect(cap.setPlatform).not.toHaveBeenCalledWith({ launch: 'week' });
+    const onOpen = listener(cap.FlowIntent.addListener, 'open');
+    const seen = [];
+    const record = (e) => seen.push(e.detail);
+    window.addEventListener('flow:open', record);
+    onOpen({ modal: 'week' });
+    window.removeEventListener('flow:open', record);
+    expect(seen).toEqual([{ modal: 'week' }]);
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('a shared text still arrives held for the dialog, where Remember this is beside Save for later', async () => {
+    cap.FlowIntent.getPending.mockResolvedValue({ modal: 'voice', text: 'remember that the tide is at 6' });
+    await start();
+    expect(window.location.search).toBe('?share=remember%20that%20the%20tide%20is%20at%206');
+    window.history.replaceState(null, '', '/');
   });
 
   it('an unknown launch request changes nothing', async () => {
@@ -300,5 +513,87 @@ describe('native speech', () => {
     S.stop.mockRejectedValue(new Error('Not listening'));
     await expect(s.stop()).resolves.toBeUndefined();
     expect(S.stop).toHaveBeenCalledOnce();
+  });
+});
+
+describe('nothing of a plan stays on the phone after signing out', () => {
+  const forgotten = () => cap.FlowWidget.update.mock.calls.some(([arg]) => arg?.items?.length === 0) && cap.reminders.cancelReminders.mock.calls.length > 0;
+
+  it('with no saved plan at start, the widget is emptied and reminders are cancelled', async () => {
+    localStorage.setItem('flow_server_url', 'https://flow.example.com');
+    await start();
+    expect(cap.FlowWidget.update).toHaveBeenCalledWith({ items: [] });
+    expect(cap.reminders.cancelReminders).toHaveBeenCalledOnce();
+  });
+
+  it('leaving the app after signing out in the shared UI clears them', async () => {
+    localStorage.setItem('flow_server_url', 'https://flow.example.com');
+    localStorage.setItem('flow_snapshot', '{}');
+    await start();
+    const pause = listener(cap.App.addListener, 'pause');
+    pause();
+    expect(forgotten()).toBe(false);
+    localStorage.removeItem('flow_snapshot'); // what the shared UI's Sign out does
+    pause();
+    expect(cap.FlowWidget.update).toHaveBeenCalledWith({ items: [] });
+    expect(cap.reminders.cancelReminders).toHaveBeenCalledOnce();
+  });
+
+  it('a saved plan is left alone, so an expired session keeps its reminders', async () => {
+    localStorage.setItem('flow_server_url', 'https://flow.example.com');
+    localStorage.setItem('flow_snapshot', '{}');
+    await start();
+    expect(forgotten()).toBe(false);
+  });
+
+  it('an app plugin that cannot report leaving does not break start', async () => {
+    cap.App.addListener.mockImplementation(async (name) => {
+      if (name === 'pause') throw new Error('not implemented');
+      return { remove: vi.fn() };
+    });
+    await start();
+    await flush();
+    expect(cap.App.addListener).toHaveBeenCalledWith('backButton', expect.any(Function));
+  });
+
+  it('before any server is connected there is nothing to forget', async () => {
+    await start();
+    expect(cap.FlowWidget.update).not.toHaveBeenCalled();
+    expect(cap.reminders.cancelReminders).not.toHaveBeenCalled();
+  });
+
+  it('a phone without the widget still cancels reminders', async () => {
+    cap.FlowWidget.update.mockRejectedValue(new Error('No widget placed'));
+    const { forgetPlan } = await start();
+    await expect(forgetPlan()).resolves.toBeUndefined();
+    expect(cap.reminders.cancelReminders).toHaveBeenCalled();
+  });
+
+  it('the widget is told the session with the rest (a server from 6b on); an older server sends no key', async () => {
+    await start();
+    const now = Date.now();
+    const session = { id: 's1', task_id: 't1', title: 'Write report', state: 'running', pause_kind: null, started_at: now - H, until: now + H, paused_at: null, active_minutes: 60, step_minutes: 30, held: true };
+    const base = { tasks: [], schedule: { blocks: [] }, events: [] };
+    hooks().onData({ ...base, today: { now, can: { focus: true }, session } });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].session).toEqual({
+      id: 's1', title: 'Write report', state: 'running', pause_kind: null, started_at: now - H, until: now + H, paused_at: null, active_minutes: 60, step_minutes: 30, held: true, as_of: now,
+    });
+    hooks().onData({ ...base, today: { now, can: { focus: true }, session: null } });
+    expect(cap.FlowWidget.update.mock.calls.at(-1)[0].session).toBeNull();
+    hooks().onData({ ...base, today: { now, can: { undo: true }, session } });
+    expect('session' in cap.FlowWidget.update.mock.calls.at(-1)[0]).toBe(false);
+  });
+
+  it('signing out sends no session', async () => {
+    const { forgetPlan } = await start();
+    await forgetPlan();
+    expect(cap.FlowWidget.update).toHaveBeenLastCalledWith({ items: [] });
+  });
+
+  it('in the browser forgetPlan does nothing', async () => {
+    const { forgetPlan } = await start({ native: false });
+    await forgetPlan();
+    expect(cap.FlowWidget.update).not.toHaveBeenCalled();
+    expect(cap.reminders.cancelReminders).not.toHaveBeenCalled();
   });
 });

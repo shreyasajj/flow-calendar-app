@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { getServerUrl, setServerUrl } from '@flow/api.js';
 import { browserLoginUrl, startAppLogin } from './oidc.js';
-import { isNative } from './native.js';
+import { isNative, forgetPlan } from './native.js';
 import { openExternal } from './updates.js';
+import { endSession } from './AppSettings.jsx';
 
 export function normalize(input) {
   let url = input.trim().replace(/\/+$/, '');
@@ -68,7 +69,10 @@ export default function ConnectScreen() {
         return;
       }
       if (target !== getServerUrl()) {
-        localStorage.removeItem('flow_token');
+        // Another server: clear the old plan off the phone and end the session on the old one
+        // first, as signing out does.
+        await forgetPlan();
+        await endSession();
         localStorage.removeItem('flow_snapshot');
       }
       setServerUrl(target);
@@ -80,11 +84,11 @@ export default function ConnectScreen() {
   };
 
   return (
-    <div className="login-screen">
+    <main className="login-screen">
       {/* noValidate + type="text": browsers reject "flow.example.com" or "192.168.1.20:3000" as URLs;
           normalize() adds the scheme instead. */}
       <form className="login-card connect-card" onSubmit={connect} noValidate>
-        <div className="logo big">◆ Flow</div>
+        <h1 className="logo big">◆ Flow</h1>
         <p>Connect to your Flow Calendar server.</p>
         <input
           type="text"
@@ -102,7 +106,7 @@ export default function ConnectScreen() {
           <a className="btn primary" href={oidcUrl} target="_blank" rel="noopener noreferrer">Open Flow with Authelia</a>
           <p className="hint">To use this app instead, install the Android app or ask your server administrator to also enable APP_PASSWORD.</p>
         </div>}
-        {error && <div className="error">{error}</div>}
+        {error && <div className="error" role="alert">{error}</div>}
         <button type="submit" className="btn primary" disabled={busy || !url.trim()}>
           {busy ? 'Connecting…' : 'Connect'}
         </button>
@@ -111,6 +115,6 @@ export default function ConnectScreen() {
           <code>http://192.168.1.20:3000</code> or your Tailscale name.
         </p>
       </form>
-    </div>
+    </main>
   );
 }

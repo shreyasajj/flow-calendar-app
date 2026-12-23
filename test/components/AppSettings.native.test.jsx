@@ -14,7 +14,8 @@ const LN = vi.hoisted(() => ({
   addListener: vi.fn(),
 }));
 vi.mock('@capacitor/local-notifications', () => ({ LocalNotifications: LN }));
-vi.mock('../../src/native.js', () => ({ isNative: true }));
+const native = vi.hoisted(() => ({ isNative: true, forgetPlan: vi.fn() }));
+vi.mock('../../src/native.js', () => native);
 
 const { default: AppSettings } = await import('../../src/AppSettings.jsx');
 const { getReminderPrefs, setReminderPrefs } = await import('../../src/reminders.js');
@@ -118,5 +119,61 @@ describe('<AppSettings> reminders on Android — unhappy paths', () => {
     const { notify } = setup();
     await userEvent.click(screen.getByRole('button', { name: 'Send test notification' }));
     await waitFor(() => expect(notify).toHaveBeenCalledWith("Couldn't send a test notification: Exact alarms are not allowed"));
+  });
+});
+
+describe('<AppSettings> leaving the server on Android', () => {
+  it('switch server / sign out empties the widget and cancels reminders before forgetting the server', async () => {
+    localStorage.setItem('flow_server_url', 'https://flow.example.com');
+    localStorage.setItem('flow_snapshot', JSON.stringify(snapshot));
+    vi.stubGlobal('location', { ...window.location, replace: vi.fn() });
+    vi.stubGlobal('fetch', vi.fn());
+    const seen = [];
+    native.forgetPlan.mockImplementation(async () => { seen.push(localStorage.getItem('flow_server_url')); });
+    setup();
+    await userEvent.click(screen.getByRole('button', { name: 'Switch server / sign out' }));
+    await waitFor(() => expect(window.location.replace).toHaveBeenCalledWith('/'));
+    expect(seen).toEqual(['https://flow.example.com']);
+    expect(localStorage.getItem('flow_server_url')).toBeNull();
+    vi.unstubAllGlobals();
+  });
+});
+
+// A1 (7a): on a server with nudges the server says when (its lead, handed over once by the sync):
+// the phone's "minutes before" is shown only against an older server.
+describe('<AppSettings> reminders against a server with nudges', () => {
+  it('minutes before is shown only against an older server', () => {
+    localStorage.setItem('flow_snapshot', JSON.stringify({ ...snapshot, today: { can: { nudges: true } } }));
+    const { unmount } = render(<AppSettings notify={vi.fn()} />);
+    expect(screen.queryByLabelText('Minutes before')).toBeNull();
+    expect(screen.getByText(/when Flow has something worth saying/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Also before calendar events')).toBeInTheDocument();
+    unmount();
+    localStorage.setItem('flow_snapshot', JSON.stringify({ ...snapshot, today: { can: { focus: true } } }));
+    const { unmount: again } = render(<AppSettings notify={vi.fn()} />);
+    expect(screen.getByLabelText('Minutes before')).toHaveValue('5');
+    again();
+    // A saved load that cannot be read is no newer server.
+    localStorage.setItem('flow_snapshot', '{broken');
+    render(<AppSettings notify={vi.fn()} />);
+    expect(screen.getByLabelText('Minutes before')).toBeInTheDocument();
+  });
+});
+
+// A4 (7b): while Home Assistant delivers (the last load's `nudges.alarms` is false) the phone sets no
+// alarm of its own, and says so in one line.
+describe('<AppSettings> while Home Assistant delivers', () => {
+  it('one line says so; with the phone\'s own alarms, or an older server, there is none', () => {
+    const line = "Home Assistant delivers Flow's reminders on this phone.";
+    localStorage.setItem('flow_snapshot', JSON.stringify({ ...snapshot, today: { can: { nudges: true } }, nudges: { alarms: false, nudges: [] } }));
+    const { unmount } = render(<AppSettings notify={vi.fn()} />);
+    expect(screen.getByText(line)).toBeInTheDocument();
+    unmount();
+    for (const snap of [{ ...snapshot, today: { can: { nudges: true } }, nudges: { alarms: true, nudges: [] } }, { ...snapshot, today: { can: { nudges: true } }, nudges: null }, snapshot]) {
+      localStorage.setItem('flow_snapshot', JSON.stringify(snap));
+      const { unmount: done } = render(<AppSettings notify={vi.fn()} />);
+      expect(screen.queryByText(line)).toBeNull();
+      done();
+    }
   });
 });

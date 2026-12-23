@@ -49,6 +49,65 @@ describe('upcomingItems', () => {
   });
 });
 
+describe('upcomingItems: breaks from the plan\'s shape (a server from P4 on)', () => {
+  const tasks = [task('a', 'Write report'), task('b', 'Gym')];
+  const blocks = [
+    { task_id: 'a', start_ts: NOW + H, end_ts: NOW + 3.5 * H },
+    { task_id: 'b', start_ts: NOW + 4.25 * H, end_ts: NOW + 5 * H },
+  ];
+  const brk = { kind: 'recovery', start_ts: NOW + 3.5 * H, end_ts: NOW + 4.25 * H, task_id: 'a' };
+
+  it('a break is listed between the blocks around it', () => {
+    const items = upcomingItems({ tasks, schedule: { blocks, shape: [brk] } }, { now: NOW });
+    expect(items.map((i) => [i.kind, i.title, i.start, i.end])).toEqual([
+      ['task', 'Write report', NOW + H, NOW + 3.5 * H],
+      ['break', 'Break', NOW + 3.5 * H, NOW + 4.25 * H],
+      ['task', 'Gym', NOW + 4.25 * H, NOW + 5 * H],
+    ]);
+    expect(items[1].key).toBe(`k:${NOW + 3.5 * H}`);
+    expect(items[1].taskId).toBeUndefined();
+  });
+
+  it('a transition, travel and an unknown kind are not listed', () => {
+    const shape = [
+      { kind: 'transition', start_ts: NOW + 3.5 * H, end_ts: NOW + 3.75 * H, task_id: 'b' },
+      { kind: 'travel', start_ts: NOW + 3.75 * H, end_ts: NOW + 4 * H, task_id: 'b' },
+      { kind: 'daydream', start_ts: NOW + 4 * H, end_ts: NOW + 4.25 * H },
+    ];
+    expect(upcomingItems({ tasks, schedule: { blocks, shape } }, { now: NOW }).map((i) => i.kind)).toEqual(['task', 'task']);
+  });
+
+  it('a plan without a shape lists what it always did', () => {
+    expect(upcomingItems({ tasks, schedule: { blocks } }, { now: NOW }))
+      .toEqual(upcomingItems({ tasks, schedule: { blocks, shape: [] } }, { now: NOW }));
+    expect(upcomingItems({ tasks, schedule: { blocks, shape: null } }, { now: NOW }).map((i) => i.kind)).toEqual(['task', 'task']);
+  });
+
+  it('a break that has ended is not listed; one in progress is', () => {
+    expect(upcomingItems({ tasks, schedule: { blocks, shape: [brk] } }, { now: NOW + 4.5 * H }).map((i) => i.kind)).toEqual(['task']);
+    expect(upcomingItems({ tasks, schedule: { blocks, shape: [brk] } }, { now: NOW + 4 * H }).map((i) => i.kind)).toEqual(['break', 'task']);
+  });
+
+  it('a break never merges with a task', () => {
+    const same = [
+      { task_id: 'a', start_ts: NOW + H, end_ts: NOW + 2 * H },
+      { task_id: 'a', start_ts: NOW + 2.75 * H, end_ts: NOW + 3 * H },
+    ];
+    const shape = [{ kind: 'recovery', start_ts: NOW + 2 * H, end_ts: NOW + 2.75 * H, task_id: 'a' }];
+    const items = upcomingItems({ tasks, schedule: { blocks: same, shape } }, { now: NOW });
+    expect(items.map((i) => [i.kind, i.start, i.end])).toEqual([
+      ['task', NOW + H, NOW + 2 * H],
+      ['break', NOW + 2 * H, NOW + 2.75 * H],
+      ['task', NOW + 2.75 * H, NOW + 3 * H],
+    ]);
+  });
+
+  it('a break is listed even when events are left out', () => {
+    expect(upcomingItems({ tasks, schedule: { blocks, shape: [brk] } }, { now: NOW, includeEvents: false }).map((i) => i.kind))
+      .toEqual(['task', 'break', 'task']);
+  });
+});
+
 describe('stableId', () => {
   it('is deterministic, positive and 31-bit', () => {
     expect(stableId('t:a:1')).toBe(stableId('t:a:1'));

@@ -1,8 +1,10 @@
 // Pure helpers shared by reminders and the home-screen widget.
 
 /**
- * Upcoming items (task blocks + timed events) ordered by start.
+ * Upcoming items (task blocks, breaks and timed events) ordered by start.
  * Back-to-back chunks of the same task are merged into one item.
+ * A break is a `recovery` row of the plan's shape (a server from P4 on); other rows (transitions,
+ * travel) are not listed, and a plan without a shape gives what it always did.
  * Includes items in progress (end > now) that start before `until`.
  */
 export function upcomingItems({ schedule, tasks, events } = {}, { now = Date.now(), until = Infinity, includeEvents = true } = {}) {
@@ -23,6 +25,11 @@ export function upcomingItems({ schedule, tasks, events } = {}, { now = Date.now
     }
     prev = { kind: 'task', key: `t:${b.task_id}:${b.start_ts}`, taskId: b.task_id, title: task.title, start: b.start_ts, end: b.end_ts };
     items.push(prev);
+  }
+
+  for (const row of schedule?.shape || []) {
+    if (row.kind !== 'recovery') continue;
+    items.push({ kind: 'break', key: `k:${row.start_ts}`, title: 'Break', start: row.start_ts, end: row.end_ts });
   }
 
   if (includeEvents) {

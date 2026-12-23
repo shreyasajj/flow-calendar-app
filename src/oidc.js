@@ -4,7 +4,7 @@
 //      with app_challenge = SHA-256(verifier).
 //   2. After Authelia, the server sends the browser to
 //      com.flowcalendar.app://auth?code=… (a one-time code, ~60s).
-//   3. finishAppLogin() trades code + verifier for a token, used like APP_PASSWORD.
+//   3. finishAppLogin() trades code + verifier for a session token, sent as x-auth-token.
 import { getServerUrl, setServerUrl } from '@flow/api.js';
 
 const PENDING_KEY = 'flow_oidc_pending';

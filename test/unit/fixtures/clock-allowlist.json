@@ -1,0 +1,39 @@
+{
+  "files": {
+    "test/components/AppSettings.native.test.jsx": {
+      "uses": 2,
+      "why": "pending",
+      "note": "the snapshot's block, an hour after the real now, is made when the file loads, before any test could pin the clock"
+    },
+    "test/e2e/app.spec.js": {
+      "uses": 12,
+      "why": "pending",
+      "note": "not pinned (not attempted): it runs on the suite's one shared server (run-server.mjs), started on the real clock for every file that uses it; most readings make titles unique, one dates a repeat a day back and one a hard deadline an hour ahead"
+    },
+    "test/e2e/capture.spec.js": {
+      "uses": 3,
+      "why": "window",
+      "note": "each reading only makes a title unique on the suite's shared server; no hour or weekday changes what is asserted"
+    },
+    "test/e2e/learning.spec.js": {
+      "uses": 1,
+      "why": "pin",
+      "note": "reads the page's clock, pinned by pinPage at TUESDAY_9, to assert the pin itself"
+    },
+    "test/unit/native-bridge.test.js": {
+      "uses": 5,
+      "why": "pin",
+      "note": "every test starts at test/clock.js NOW (a Monday 9:00): Date is faked in its beforeEach, so each use reads the pinned clock"
+    },
+    "test/unit/reminders-native.test.js": {
+      "uses": 30,
+      "why": "pin",
+      "note": "every test starts at test/clock.js NOW (a Monday 9:00): Date is faked in its beforeEach, so each use reads the pinned clock"
+    },
+    "test/unit/updates.test.js": {
+      "uses": 1,
+      "why": "window",
+      "note": "one reading, and the twelve hours of a snooze are counted from it: no hour or weekday changes what is asserted"
+    }
+  }
+}

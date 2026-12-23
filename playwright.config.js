@@ -10,12 +10,14 @@ const SERVER_PORT = 3987;
 const APP_PORT = 4187;
 const APP_ORIGIN = `http://127.0.0.1:${APP_PORT}`;
 
-export const E2E = { serverUrl: `http://127.0.0.1:${SERVER_PORT}`, password: 'e2e-password' };
+export const E2E = { serverUrl: `http://127.0.0.1:${SERVER_PORT}`, password: 'e2e-password', serverDir, appOrigin: APP_ORIGIN };
 
 export default defineConfig({
   testDir: 'test/e2e',
   fullyParallel: false,
+  // One server and one database for every test: more than one worker is refused (global-setup.js).
   workers: 1,
+  globalSetup: path.join(here, 'test/e2e/global-setup.js'),
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI
     ? [
@@ -45,6 +47,9 @@ export default defineConfig({
         APP_PASSWORD: E2E.password,
         CORS_ORIGINS: APP_ORIGIN,
         TZ: 'UTC',
+        // Every test signs in from the same address, faster than a person could: lift the
+        // per-minute limit meant for real clients so the suite does not trip it.
+        RATE_LIMIT_PER_MINUTE: '10000',
       },
       reuseExistingServer: false,
       timeout: 30000,
