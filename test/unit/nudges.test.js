@@ -145,6 +145,10 @@ describe('buildNudgeAlarms', () => {
     expect(alarm.actionTypeId).toBeUndefined();
     expect(alarm.channelId).toBe('flow-reminders');
     expect(alarm.extra.verbs).toEqual(['later_verb']);
+    // No list of buttons at all: the same, with none named.
+    const [bare] = buildNudgeAlarms(pending([nudge('y', { actions: undefined })]), PREFS, NOW);
+    expect(bare.actionTypeId).toBeUndefined();
+    expect(bare.extra.verbs).toEqual([]);
   });
 });
 

@@ -282,3 +282,52 @@ describe('where it was left, and a note from the notification (a server from 8a 
     expect(await sessionAction('tap', kept, deps())).toBe(false);
   });
 });
+
+describe('when the phone cannot show a notice, or a field is missing', () => {
+  const shown = (over = {}) => sessionNotification(sessionPayload(today(over)), { channelId: 'flow-quiet' });
+  const ended = () => Object.assign(new Error('Nothing is running'), { status: 409, code: 'no_session' });
+
+  it('a notice that cannot be shown is let go: the button is still answered', async () => {
+    LN.schedule.mockRejectedValue(new Error('notifications blocked'));
+    api.post.mockResolvedValueOnce({ id: 'c1' });
+    expect(await sessionAction('session_note', shown(), { ...deps(), inputValue: 'Halfway.' })).toBe(true);
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    expect(await sessionAction('session_pause', shown(), deps())).toBe(true);
+    const seen = refresh();
+    api.post.mockRejectedValueOnce(ended());
+    expect(await sessionAction('session_done', shown(), deps())).toBe(true);
+    expect(seen).toHaveBeenCalled();
+    api.post.mockResolvedValueOnce({ ok: false, code: 'not_feasible', stop: { at: at(16, 15), kind: 'event', title: 'Dentist' }, late: [], largest: { minutes: 15 } });
+    expect(await sessionAction('session_extend', shown(), deps())).toBe(true);
+    expect(LN.schedule).toHaveBeenCalledTimes(4);
+  });
+
+  it('Done whose offer to undo fails is still done, and the page reads the plan again', async () => {
+    api.post.mockResolvedValueOnce({ journal: { id: 'j1', undoable: true } });
+    const seen = refresh();
+    const d = { ...deps(), offerUndo: vi.fn().mockRejectedValue(new Error('notifications blocked')) };
+    expect(await sessionAction('session_done', shown(), d)).toBe(true);
+    expect(d.offerUndo).toHaveBeenCalledOnce();
+    expect(seen).toHaveBeenCalled();
+  });
+
+  it('a notification that carries no session is named Flow; no typed words opens the note field', async () => {
+    const bare = { extra: { flow: true, kind: 'session', sessionId: 'f1' } };
+    api.post.mockResolvedValueOnce({ id: 'c1' });
+    await sessionAction('session_note', bare, { ...deps(), inputValue: 'Halfway.' });
+    api.post.mockRejectedValueOnce(ended());
+    await sessionAction('session_done', bare, deps());
+    expect(LN.schedule.mock.calls.map((c) => c[0].notifications[0].title)).toEqual(['Flow', 'Flow']);
+    const opened = vi.fn();
+    window.addEventListener('flow:open', opened, { once: true });
+    await sessionAction('session_note', bare, deps());
+    expect(opened.mock.calls[0][0].detail).toEqual({ modal: 'checkpoint' });
+    expect(api.post).toHaveBeenCalledTimes(2);
+  });
+
+  it('a place left with neither a next step nor words has nothing to show', () => {
+    const payload = sessionPayload(today({ can: { focus: true, projects: true }, session: session({ resume: { next: null, text: null } }) }));
+    expect(payload.resume_next).toBe('');
+    expect(sessionNotification(payload).body).toBe('Focus session');
+  });
+});

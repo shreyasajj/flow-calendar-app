@@ -336,6 +336,20 @@ describe('undo after "Mark done" (a server from 6a on)', () => {
     expect(refreshed).toHaveBeenCalled();
   });
 
+  it('an offer that cannot be taken off the phone, or a refusal that cannot be shown, does not break the undo', async () => {
+    api.post.mockResolvedValueOnce({ ok: true });
+    LN.cancel.mockRejectedValue(new Error('no plugin'));
+    LN.removeDeliveredNotificationsById.mockRejectedValue(new Error('no plugin'));
+    const refreshed = vi.fn();
+    window.addEventListener('flow:refresh', refreshed, { once: true });
+    await expect(tapAction()('undo', undoNotification)).resolves.toBeUndefined();
+    expect(refreshed).toHaveBeenCalled();
+    api.post.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    LN.schedule.mockRejectedValue(new Error('notifications blocked'));
+    await expect(tapAction()('undo', undoNotification)).resolves.toBeUndefined();
+    expect(LN.schedule).toHaveBeenCalledOnce();
+  });
+
   it('undo on a notification without its line does nothing', async () => {
     await tapAction()('undo', { id: 2, extra: { flow: true, kind: 'undo' } });
     expect(api.post).not.toHaveBeenCalled();
@@ -364,6 +378,16 @@ describe('Start from a reminder, and the session notification (a server from 6b 
     const n = LN.schedule.mock.calls[0][0].notifications[0];
     expect(n).toMatchObject({ title: 'Started “Deep work”', body: 'Stopped “Email” after 25 min.', autoCancel: true });
     expect(n.id).not.toBe(3);
+  });
+
+  it('a switch from a reminder without a title still names a task; when it cannot be shown, the page still reads the plan again', async () => {
+    api.post.mockResolvedValue({ session, ended: { id: 's0', title: 'Email', ended_how: 'switched', active_minutes: 25 } });
+    LN.schedule.mockRejectedValueOnce(new Error('notifications blocked'));
+    const refreshed = vi.fn();
+    window.addEventListener('flow:refresh', refreshed, { once: true });
+    await expect(tapAction()('start', { id: 43, extra: { flow: true, kind: 'task', taskId: 'a' } })).resolves.toBeUndefined();
+    expect(LN.schedule.mock.calls[0][0].notifications[0].title).toBe('Started “task”');
+    expect(refreshed).toHaveBeenCalled();
   });
 
   it('offline says so; a refusal says the server\'s words; a reminder without a title still names a task', async () => {
@@ -531,6 +555,25 @@ describe('alarms from what Flow will say (a server from 7a on)', () => {
     api.post.mockResolvedValue(reply());
     await tapAction()('ack', { ...alarm, extra: { ...alarm.extra, verbs: ['ack'] } });
     expect(LN.schedule).not.toHaveBeenCalled();
+  });
+
+  it('Done whose offer to undo cannot be shown is still answered; an alarm that names no buttons posts nothing', async () => {
+    api.post.mockResolvedValue(reply({ journal: { id: 'j1', summary: '‘Deep work’ marked done', undoable: true } }));
+    LN.schedule.mockRejectedValue(new Error('notifications blocked'));
+    await expect(tapAction()('done', alarm)).resolves.toBeUndefined();
+    expect(api.post).toHaveBeenCalledOnce();
+    await tapAction()('done', { ...alarm, extra: { flow: true, kind: 'nudge', nudgeId: 'n1' } });
+    expect(api.post).toHaveBeenCalledOnce();
+  });
+
+  it('without channels or action buttons, the alarms are still set', async () => {
+    vi.resetModules(); // a fresh module, so the channels are set up again
+    const fresh = await import('../../src/reminders.js');
+    LN.createChannel.mockRejectedValue(new Error('not supported before Android 8'));
+    LN.registerActionTypes.mockRejectedValue(new Error('not implemented'));
+    await fresh.syncReminders(newer(pending([nudge('n1')])));
+    expect(LN.createChannel).toHaveBeenCalledWith(expect.objectContaining({ id: 'flow-urgent' }));
+    expect(shown().map((n) => n.title)).toEqual(['A good time to start']);
   });
 
   it('an alarm for a nudge that no longer applies says so plainly and changes nothing', async () => {
